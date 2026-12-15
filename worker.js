@@ -129,6 +129,93 @@ function detectReplyLanguage(text) {
   return "دری/فارسی";
 }
 
+
+// --- Server-side customer licensing (inactive until Cloudflare bindings are configured) ---
+function b64url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+function fromB64url(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, c => c.charCodeAt(0));
+}
+async function sha256(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+async function signLicense(payload, secret) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const body = b64url(new TextEncoder().encode(JSON.stringify(payload)));
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  return body + "." + b64url(new Uint8Array(signature));
+}
+async function verifyLicenseToken(token, secret) {
+  if (!token || !secret) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  let valid = false;
+  try { valid = await crypto.subtle.verify("HMAC", key, fromB64url(parts[1]), new TextEncoder().encode(parts[0])); } catch (_) {}
+  if (!valid) return null;
+  try {
+    const payload = JSON.parse(new TextDecoder().decode(fromB64url(parts[0])));
+    if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch (_) { return null; }
+}
+function licenseReady(env) {
+  return !!(env.LICENSES && env.LICENSE_SIGNING_SECRET && env.LICENSE_ADMIN_SECRET);
+}
+async function checkCustomerLicense(request, env) {
+  if (env.ENFORCE_LICENSE !== "true") return { ok: true, demo: true };
+  if (!licenseReady(env)) return { ok: false, status: 503, error: "تنظیمات مجوز فعال نشده است." };
+  const token = request.headers.get("x-license-token");
+  const payload = await verifyLicenseToken(token, env.LICENSE_SIGNING_SECRET);
+  if (!payload) return { ok: false, status: 403, error: "مجوز معتبر نیست؛ لطفاً کلید فعال‌سازی را وارد کنید." };
+  const record = await env.LICENSES.get("license:" + payload.id, "json");
+  const host = new URL(request.url).hostname.toLowerCase();
+  if (!record || record.status !== "active" || record.expiresAt <= Date.now() || payload.host !== host || !record.allowedHosts.includes(host)) {
+    return { ok: false, status: 403, error: "مجوز این سامانه معتبر یا فعال نیست." };
+  }
+  return { ok: true };
+}
+async function handleLicense(request, env, url) {
+  if (!licenseReady(env)) return json({ error: "سرویس مجوز هنوز در تنظیمات خصوصی سرور آماده نشده است." }, 503);
+  if (url.pathname === "/api/license/issue" && request.method === "POST") {
+    if (request.headers.get("authorization") !== "Bearer " + env.LICENSE_ADMIN_SECRET) return json({ error: "دسترسی مجاز نیست." }, 401);
+    let body;
+    try { body = await request.json(); } catch (_) { return json({ error: "درخواست نامعتبر است." }, 400); }
+    const customer = String(body.customer || "").trim().slice(0, 120);
+    const allowedHosts = Array.isArray(body.allowedHosts) ? [...new Set(body.allowedHosts.map(x => String(x).toLowerCase().trim()).filter(x => /^[a-z0-9.-]+$/.test(x)))].slice(0, 10) : [];
+    const days = Math.max(1, Math.min(3650, Number(body.days) || 365));
+    if (!customer || !allowedHosts.length) return json({ error: "نام مشتری و حداقل یک دامنهٔ مجاز لازم است." }, 400);
+    const rawKey = "HY-" + crypto.randomUUID() + "-" + crypto.randomUUID();
+    const id = crypto.randomUUID();
+    const expiresAt = Date.now() + days * 86400000;
+    await env.LICENSES.put("key:" + await sha256(rawKey), JSON.stringify({ id, customer }));
+    await env.LICENSES.put("license:" + id, JSON.stringify({ customer, allowedHosts, expiresAt, status: "active", createdAt: Date.now() }));
+    return json({ key: rawKey, customer, allowedHosts, expiresAt });
+  }
+  if (url.pathname === "/api/license/activate" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch (_) { return json({ error: "درخواست نامعتبر است." }, 400); }
+    const rawKey = String(body.key || "").trim();
+    if (!rawKey || rawKey.length > 160) return json({ error: "کلید فعال‌سازی را وارد کنید." }, 400);
+    const host = new URL(request.url).hostname.toLowerCase();
+    const keyRecord = await env.LICENSES.get("key:" + await sha256(rawKey), "json");
+    if (!keyRecord) return json({ error: "کلید فعال‌سازی شناخته نشد." }, 403);
+    const record = await env.LICENSES.get("license:" + keyRecord.id, "json");
+    if (!record || record.status !== "active" || record.expiresAt <= Date.now() || !record.allowedHosts.includes(host)) {
+      return json({ error: "این کلید برای این دامنه مجاز یا فعال نیست." }, 403);
+    }
+    const token = await signLicense({ id: keyRecord.id, host, exp: Math.min(Math.floor(record.expiresAt / 1000), Math.floor(Date.now() / 1000) + 86400) }, env.LICENSE_SIGNING_SECRET);
+    return json({ token, customer: record.customer, expiresAt: record.expiresAt });
+  }
+  return json({ error: "مسیر مجوز پیدا نشد." }, 404);
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -140,11 +227,18 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname.startsWith("/api/license/")) {
+      return handleLicense(request, env, url);
+    }
+
     if (url.pathname === "/api/health") {
       return json({ ok: true, clinic: CLINIC.name, demo: true });
     }
 
     if (url.pathname === "/api/chat" && request.method === "POST") {
+      const licenseCheck = await checkCustomerLicense(request, env);
+      if (!licenseCheck.ok) return json({ error: licenseCheck.error }, licenseCheck.status);
+
       try {
         const body = await request.json();
         const messages = Array.isArray(body.messages) ? body.messages : [];
