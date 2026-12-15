@@ -119,11 +119,21 @@ const SYSTEM_PROMPT = `
 `;
 
 function detectReplyLanguage(text) {
-  const value = String(text || "");
+  const value = String(text || "").trim();
   const pashtoChars = /[ټډړښږڼڅځګ]/;
+  const pashtoWords = new Set([
+    "زه", "زما", "زموږ", "مونږ", "موږ", "ته", "تاسو", "ستاسو", "ستاسې",
+    "څه", "څنګه", "ولې", "چا", "چېرته", "کله", "کوم", "کومه", "کومې",
+    "دی", "ده", "دي", "یاست", "یم", "یې", "وي", "شو", "شوي", "کوي",
+    "غواړم", "غواړو", "لرم", "لري", "لرئ", "کولای", "مهرباني", "مننه",
+    "روغتون", "روغتیا", "ډاکټر", "ډاکټران", "درملنه", "څانګه", "لپاره",
+    "کې", "څخه", "سره", "باندې", "نه", "دا", "هغه", "هم", "خو", "او"
+  ]);
+  const tokens = value.split(/[\\s،.!؟?,;:()[\\]{}"“”'’]+/u).filter(Boolean);
+  const pashtoWordHits = tokens.filter(word => pashtoWords.has(word)).length;
   const latinChars = /[A-Za-z]/;
   const persianChars = /[آاأإءئبتثجحخدذرزسشصضطظعغفقكلمنهوىيپچژگکی]/;
-  if (pashtoChars.test(value)) return "پښتو";
+  if (pashtoChars.test(value) || pashtoWordHits >= 2 || (pashtoWordHits >= 1 && tokens.length <= 4)) return "پښتو";
   if (latinChars.test(value) && !persianChars.test(value)) return "English";
   if (persianChars.test(value)) return "دری/فارسی";
   return "دری/فارسی";
