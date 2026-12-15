@@ -108,6 +108,17 @@ const SYSTEM_PROMPT = `
 - کوتاه، محترمانه و روشن پاسخ بده. روشن کن که دستیار جایگزین داکتر نیست.
 `;
 
+function detectReplyLanguage(text) {
+  const value = String(text || "");
+  const pashtoChars = /[ټډړښږڼڅځګ]/;
+  const latinChars = /[A-Za-z]/;
+  const persianChars = /[آاأإءئبتثجحخدذرزسشصضطظعغفقكلمنهوىيپچژگکی]/;
+  if (pashtoChars.test(value)) return "پښتو";
+  if (latinChars.test(value) && !persianChars.test(value)) return "English";
+  if (persianChars.test(value)) return "دری/فارسی";
+  return "دری/فارسی";
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -144,7 +155,10 @@ export default {
           return json({ error: "موتور هوش مصنوعی هنوز فعال نشده است. تنظیمات Cloudflare AI را بررسی کنید." }, 503);
         }
 
-        const result = await runAI(env, [{ role: "system", content: SYSTEM_PROMPT }, ...safeMessages]);
+        const latestUserMessage = safeMessages.filter(m => m.role === "user").at(-1)?.content || "";
+        const replyLanguage = detectReplyLanguage(latestUserMessage);
+        const languageInstruction = `\n\nالزام قطعی زبان این پاسخ: پیام تازهٔ کاربر به زبان «${replyLanguage}» است. فقط به همین زبان پاسخ بده؛ زبان پاسخ‌های قبلی گفتگو را دنبال نکن. این دستور برای همین پیام بر هر الگوی زبانی قبلی مقدم است.`;
+        const result = await runAI(env, [{ role: "system", content: SYSTEM_PROMPT + languageInstruction }, ...safeMessages]);
 
         const answer = result?.response || result?.result?.response || result?.choices?.[0]?.message?.content;
         if (!answer) {
