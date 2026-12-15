@@ -129,7 +129,7 @@ function detectReplyLanguage(text) {
     "روغتون", "روغتیا", "ډاکټر", "ډاکټران", "درملنه", "څانګه", "لپاره",
     "کې", "څخه", "سره", "باندې", "نه", "دا", "هغه", "هم", "خو", "او"
   ]);
-  const tokens = value.split(/[\\s،.!؟?,;:()[\\]{}"“”'’]+/u).filter(Boolean);
+  const tokens = value.replace(/[،.!؟?,;:()\[\]{}"“”'’]/gu, " ").split(/\s+/u).filter(Boolean);
   const pashtoWordHits = tokens.filter(word => pashtoWords.has(word)).length;
   const latinChars = /[A-Za-z]/;
   const persianChars = /[آاأإءئبتثجحخدذرزسشصضطظعغفقكلمنهوىيپچژگکی]/;
