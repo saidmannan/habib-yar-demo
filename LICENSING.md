@@ -42,3 +42,38 @@ A secure activation service should be implemented before selling production lice
 - Test valid, expired, revoked, copied, and offline scenarios.
 
 Until those steps are complete, no customer should be told that license-key protection is active. The current public demonstration remains accessible for evaluation and is not protected by per-customer activation.
+
+## Implemented activation endpoints
+
+The Worker now contains the following server-side routes:
+- `POST /api/license/issue`: owner-only issuance. Requires `Authorization: Bearer <LICENSE_ADMIN_SECRET>`. JSON body: `{"customer":"Customer name","allowedHosts":["customer.example.com"],"days":365}`. The raw key is returned once; deliver it privately to the customer.
+- `POST /api/license/activate`: customer submits `{"key":"..." }`; the server validates the key and domain, then returns a signed short-lived token.
+- `GET /api/license/check`: validates the signed token and current license status.
+- When enforcement is enabled, `POST /api/chat` rejects missing, invalid, expired, revoked, or wrong-domain tokens.
+
+The browser stores only the signed activation token in local storage. The raw key is not stored by the server; only its SHA-256 hash is stored in KV. Tokens are HMAC-signed and expire within 24 hours or at the license expiry, whichever comes first. Each chat request re-checks the license record in KV, so suspending a record takes effect immediately.
+
+## Cloudflare setup required before commercial activation
+
+1. In the Cloudflare Worker, create a KV namespace (for example, `CUSTOMER_LICENSES`) and bind it with the exact variable name `LICENSES`.
+2. Add Worker secret `LICENSE_ADMIN_SECRET` with a long random value. Keep it private.
+3. Add Worker secret `LICENSE_SIGNING_SECRET` with a different long random value. Keep it private.
+4. Add Worker variable `ENFORCE_LICENSE` with value `true` only on a customer deployment that must require activation. Leave it unset for the current public evaluation demo.
+5. Deploy the Worker after these settings are saved.
+6. Issue a customer key by sending an authenticated POST request to that customer's Worker at `/api/license/issue`, with the JSON body shown above. Save and deliver the returned key securely; it is shown only once.
+
+Example request (run from a trusted terminal, never paste the secret into public code or a browser page):
+
+```sh
+curl -X POST "https://customer.example.com/api/license/issue" \
+  -H "Authorization: Bearer $LICENSE_ADMIN_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"customer":"Example Clinic","allowedHosts":["customer.example.com"],"days":365}'
+```
+
+## Current limitations
+
+- The Worker code and customer activation screen are committed, but activation is not live until the private KV binding and two secrets are configured in Cloudflare.
+- No production customer key has been issued yet.
+- The current demo remains open because enforcement is intentionally off; do not describe the demo as protected by an active customer license.
+- The current owner-only issuance endpoint is protected by a bearer secret. A separate authenticated owner dashboard, audit history, automated billing, and multi-seat management are future enhancements.
