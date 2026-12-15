@@ -169,7 +169,15 @@ export default {
           return json({ error: "پاسخی از مدل دریافت نشد. لطفاً دوباره تلاش کنید." }, 502);
         }
 
-        return json({ answer, demo: true });
+        let cleanAnswer = String(answer);
+        if (replyLanguage === "دری/فارسی") {
+          cleanAnswer = cleanAnswer
+            .replace(/(^|[\\s،؛.!؟])گر(?=\\s+درد)/g, "$1اگر")
+            .replace(/نباید\\s*cause\\s*تأخیر/g, "نباید باعث تأخیر")
+            .replace(/cause\\s*تأخیر/g, "باعث تأخیر");
+        }
+
+        return json({ answer: cleanAnswer, demo: true });
       } catch (error) {
         return json({ error: "در ارتباط با دستیار مشکلی رخ داد. لطفاً کمی بعد دوباره تلاش کنید. [" + String((error && error.message) || error).slice(0, 160) + "]" }, 500);
       }
