@@ -167,12 +167,16 @@ export async function handlePatientApi(request, env, session, helpers) {
   if (patientMatch && method === "GET" && !patientMatch[1]) {
     if (session.role !== "department_manager") return fail("برای دیدن فهرست مریضان باید حساب مدیر بخش داشته باشید.", 403);
     const rows = await db.prepare(
-      "SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at FROM patients p WHERE p.organization_id=? AND (EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?) OR p.created_by=? OR EXISTS (SELECT 1 FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id WHERE e.patient_id=p.id AND wt.organization_id=p.organization_id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY p.created_at DESC LIMIT 50"
+      "SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at,p.created_by FROM patients p WHERE p.organization_id=? AND (EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?) OR p.created_by=? OR EXISTS (SELECT 1 FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id WHERE e.patient_id=p.id AND wt.organization_id=p.organization_id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY p.created_at DESC LIMIT 50"
     ).bind(session.organization_id, session.department_id, session.user_id, now(), session.user_id, session.department_id).all();
     const patients = [];
     for (const row of rows.results || []) {
+      const direct = row.created_by === session.user_id || !!(await db.prepare(
+        "SELECT id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND assigned_department_id=? LIMIT 1"
+      ).bind(session.organization_id, row.id, session.department_id).first());
       const identity = await readIdentity(row, env, session);
-      patients.push({ id: row.id, patientNumber: row.patient_number, createdAt: row.created_at, ...identity });
+      const visibleIdentity = direct ? identity : { fullName: identity.fullName };
+      patients.push({ id: row.id, patientNumber: row.patient_number, createdAt: row.created_at, ...visibleIdentity });
     }
     await audit(db, session.organization_id, session.user_id, "patient_list_read", "patient", null, session.department_id, { count: patients.length });
     return json({ patients });
@@ -182,7 +186,7 @@ export async function handlePatientApi(request, env, session, helpers) {
     const patientId = patientMatch[1];
     if (!await canAccessPatient(db, session, patientId)) return fail("دسترسی به این پرونده مجاز نیست.", 403);
     const patient = await db.prepare(
-      "SELECT id,patient_number,identity_ciphertext,created_at FROM patients WHERE id=? AND organization_id=?"
+      "SELECT id,patient_number,identity_ciphertext,created_at,created_by FROM patients WHERE id=? AND organization_id=?"
     ).bind(patientId, session.organization_id).first();
     if (!patient) return fail("پرونده مریض پیدا نشد.", 404);
     const granted = await hasGrant(db, session, patientId);
@@ -204,8 +208,10 @@ export async function handlePatientApi(request, env, session, helpers) {
       });
     }
     const identity = await readIdentity(patient, env, session);
+    const directAccess = patient.created_by === session.user_id || (encounterRows.results || []).some(row => row.assigned_department_id === session.department_id);
+    const visibleIdentity = directAccess ? identity : { fullName: identity.fullName };
     await audit(db, session.organization_id, session.user_id, "patient_record_read", "patient", patientId, session.department_id);
-    return json({ patient: { id: patient.id, patientNumber: patient.patient_number, createdAt: patient.created_at, ...identity }, encounters });
+    return json({ patient: { id: patient.id, patientNumber: patient.patient_number, createdAt: patient.created_at, ...visibleIdentity }, encounters });
   }
 
   const encounterMatch = path.match(/^\/api\/org\/patients\/([a-f0-9]{32})\/encounters$/i);
