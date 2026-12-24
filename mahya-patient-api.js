@@ -111,8 +111,9 @@ export async function handlePatientApi(request, env, session, helpers) {
       .bind(patientId, session.organization_id).first();
     if (!patient) return fail("پرونده مریض پیدا نشد.", 404);
     const body = await bodyJson(request);
-    if (!validId(body.userId) || !validText(body.reason, 8, 500)) {
-      return fail("شناسه کاربر و دلیل روشن دسترسی لازم است.");
+    const allowedReasons = new Set(["emergency", "continuity_of_care", "patient_safety", "other"]);
+    if (!validId(body.userId) || !allowedReasons.has(body.reason)) {
+      return fail("شناسه کاربر و یکی از دلیل‌های مجاز دسترسی را انتخاب کنید.");
     }
     const minutes = Number(body.durationMinutes ?? 60);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
@@ -124,11 +125,11 @@ export async function handlePatientApi(request, env, session, helpers) {
     const grantId = randomHex(16), createdAt = now(), expiresAt = createdAt + minutes * 60000;
     await db.prepare(
       "INSERT INTO patient_access_grants (id,organization_id,patient_id,user_id,granted_by,reason,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?)"
-    ).bind(grantId, session.organization_id, patientId, body.userId, session.user_id, body.reason.trim(), expiresAt, createdAt).run();
+    ).bind(grantId, session.organization_id, patientId, body.userId, session.user_id, body.reason, expiresAt, createdAt).run();
     await audit(db, session.organization_id, session.user_id, "patient_access_granted", "patient", patientId, null,
-      { targetUserId: body.userId, durationMinutes: minutes, reason: body.reason.trim() });
+      { targetUserId: body.userId, durationMinutes: minutes, reasonCode: body.reason });
     await appendTimeline(db, session, env, randomHex, patientId, null, "access_granted", null,
-      { targetUserId: body.userId, durationMinutes: minutes, reason: body.reason.trim() });
+      { targetUserId: body.userId, durationMinutes: minutes, reasonCode: body.reason });
     return json({ ok: true, grantId, expiresAt }, 201);
   }
 
