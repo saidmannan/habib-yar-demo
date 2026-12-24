@@ -27,9 +27,9 @@ async function hasGrant(db, session, patientId) {
 }
 
 async function canAccessPatient(db, session, patientId) {
-  if (session.role !== "department_manager") return false;
   const grant = await hasGrant(db, session, patientId);
   if (grant) return true;
+  if (session.role !== "department_manager") return false;
   const row = await db.prepare(
     "SELECT id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND assigned_department_id=? LIMIT 1"
   ).bind(session.organization_id, patientId, session.department_id).first();
@@ -199,14 +199,14 @@ export async function handlePatientApi(request, env, session, helpers) {
 
   const recordsMatch = path.match(/^\/api\/org\/encounters\/([a-f0-9]{32})\/records$/i);
   if (recordsMatch && (method === "GET" || method === "POST")) {
-    if (session.role !== "department_manager") return fail("دسترسی به یادداشت‌های بالینی مجاز نیست.", 403);
+    if (!["department_manager", "owner", "general_manager"].includes(session.role)) return fail("دسترسی به یادداشت‌های بالینی مجاز نیست.", 403);
     const encounterId = recordsMatch[1];
     const encounter = await db.prepare(
       "SELECT id,patient_id,assigned_department_id FROM patient_encounters WHERE id=? AND organization_id=?"
     ).bind(encounterId, session.organization_id).first();
     if (!encounter) return fail("مراجعه پیدا نشد.", 404);
     const granted = await hasGrant(db, session, encounter.patient_id);
-    if (!granted && encounter.assigned_department_id !== session.department_id) {
+    if (!granted && (session.role !== "department_manager" || encounter.assigned_department_id !== session.department_id)) {
       return fail("این مراجعه به بخش شما اختصاص ندارد.", 403);
     }
     if (method === "GET") {
