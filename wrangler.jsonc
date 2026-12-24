@@ -6,6 +6,10 @@
     "binding": "AI"
   },
   "previews": {
+    "vars": {
+      "ORG_ID": "habib-yar",
+      "ORG_NAME": "شفاخانه بین‌المللی حبیب‌یار"
+    },
     "kv_namespaces": [
       {
         "binding": "MANAGEMENT_SESSIONS",
