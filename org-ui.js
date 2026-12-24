@@ -55,11 +55,41 @@
     }catch(e){status.textContent=e.message;}finally{button.disabled=false;}
   }
   async function updateUser(id,changes){try{await api("/api/org/users/"+id,{method:"PATCH",body:JSON.stringify(changes)});await loadUsers();}catch(e){alert(e.message);}}
+  function ensurePasswordChange(){
+    if($("org-password-change"))return;
+    const box=document.createElement("section");box.id="org-password-change";box.className="org-notice";
+    box.style.cssText="margin:16px 0;background:#fff;border:1px solid #e4c77d;border-radius:12px;padding:15px;color:#193d36";
+    box.innerHTML='<h3 style="margin:0 0 8px">تغییر رمز موقت</h3><p style="font-size:11px">برای امنیت حساب، پیش از ادامه رمز موقت را تغییر دهید.</p>'+
+      '<form id="org-password-form" style="display:grid;gap:8px;max-width:520px">'+
+      '<input id="org-current-password" type="password" autocomplete="current-password" placeholder="رمز فعلی" required>'+
+      '<input id="org-new-password" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="رمز تازه؛ حداقل ۱۲ حرف" required>'+
+      '<button type="submit">ثبت رمز تازه</button><p id="org-password-status" role="status"></p></form>';
+    orgView.insertBefore(box,orgView.children[1]||null);
+    $("org-password-form").addEventListener("submit",async event=>{
+      event.preventDefault();const status=$("org-password-status");
+      try{
+        await api("/api/org/change-password",{method:"POST",body:JSON.stringify({currentPassword:$("org-current-password").value,newPassword:$("org-new-password").value})});
+        currentUser=null;orgView.hidden=true;$("public-view").hidden=false;loginPanel.hidden=false;
+        loginMessage.textContent="رمز تغییر کرد. لطفاً با رمز تازه دوباره وارد شوید.";
+      }catch(e){status.textContent=e.message;}
+    });
+  }
   function applyRole(user){
     const labels={owner:"مالک",general_manager:"مدیر عمومی",department_manager:"مدیر بخش"};
     const heading=orgView.querySelector(".org-heading h2");if(heading)heading.textContent="خوش آمدید، "+user.displayName+" ("+labels[user.role]+")";
     const notice=orgView.querySelector(".org-notice");if(notice)notice.textContent=user.role==="department_manager"?"دسترسی شما به بخش تعیین‌شده محدود است.":"از بخش‌های زیر برای مشاهده ساختار سازمانی استفاده کنید.";
     const code=(user.departmentId||"").split(":").pop();
+    if(user.mustChangePassword){
+      ensurePasswordChange();
+      const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=true;
+      const detail=$("module-detail");if(detail)detail.hidden=true;
+      const admin=$("org-user-admin");if(admin)admin.hidden=true;
+      return;
+    }else{
+      const pw=$("org-password-change");if(pw)pw.remove();
+      const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=false;
+      const detail=$("module-detail");if(detail)detail.hidden=false;
+    }
     const map={finance:["مالی"],information:["معلومات"],pharmacy:["دواخانه"],logistics:["گدام"],hr:["منابع بشری"],laboratory:["لابراتوار"],radiology:["رادیولوژی"],reception:["پذیرش"],nursing:["پرستاری"],wards:["بسترها"],doctors:["داکتران"],equipment:["تجهیزات"],general_services:["خدمات عمومی"],public_relations:["خدمات و روابط عمومی"]};
     orgView.querySelectorAll(".org-module").forEach(card=>{card.hidden=user.role==="department_manager"&&!(map[code]||[]).some(k=>(card.dataset.module||"").includes(k));});
     const detail=$("module-detail");if(detail&&user.role==="department_manager"){detail.querySelector("strong").textContent="بخش اختصاصی شما";detail.querySelector("p").textContent=departmentNames[code]||"بخش تعیین‌شده";}
