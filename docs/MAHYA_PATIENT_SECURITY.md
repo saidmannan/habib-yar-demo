@@ -30,6 +30,9 @@ All routes require an authenticated organization session and a configured encryp
 - `GET /api/org/patients/:patientId`: read patient identity and encounters visible to the department or through a valid grant.
 - `POST /api/org/patients/:patientId/encounters`: create a visit; reception routes it to doctors by default, while doctors can create a visit in their own department.
 - `GET|POST /api/org/encounters/:encounterId/records`: read or create encrypted clinical records, restricted by assigned department and allowed record types.
+- `POST /api/org/encounters/:encounterId/tasks`: doctors can route an encrypted request to laboratory, radiology, pharmacy, or finance.
+- `GET /api/org/tasks`: department managers can view requests addressed to their department.
+- `POST /api/org/tasks/:taskId/status`: the receiving department can accept, start, complete, or reject a request.
 - `POST /api/org/patients/:patientId/grants`: owner-only, reason-required, time-limited exceptional access (maximum 24 hours).
 - `DELETE /api/org/patients/:patientId/grants/:grantId`: owner-only grant revocation.
 
@@ -47,4 +50,4 @@ Patient reads, record reads, writes, grants, and revocations write audit entries
 
 ## Known limitations
 
-This is an initial backend foundation, not a complete hospital information system. It does not yet provide a full task queue, prescription-to-pharmacy handoff, billing/payment reconciliation, attachment storage, signed/finalized notes, patient merge, search, consent handling, or complete department-specific interfaces. The UI and integration tests must be completed before a live pilot.
+This is an initial backend foundation, not a complete hospital information system. It now includes a basic encrypted interdepartment task queue and a first patient workspace for reception and clinical departments. It does not yet provide prescription approval and controlled pharmacy dispensing, billing/payment reconciliation, attachment storage, signed/finalized notes, patient merge, advanced search, consent handling, or complete department-specific interfaces. The UI and integration tests must be completed before a live pilot.
