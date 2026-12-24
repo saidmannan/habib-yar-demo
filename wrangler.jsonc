@@ -11,6 +11,13 @@
         "binding": "MANAGEMENT_SESSIONS",
         "id": "37b90f0bfb304f97a5705623bb0ca505"
       }
+    ],
+    "d1_databases": [
+      {
+        "binding": "ORG_DB",
+        "database_name": "habib-yar-org-test",
+        "database_id": "efa70794-0a1a-49cb-b983-63ee47ea1470"
+      }
     ]
   }
 }
