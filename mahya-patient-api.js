@@ -131,8 +131,8 @@ export async function handlePatientApi(request, env, session, helpers) {
   if (patientMatch && method === "GET" && !patientMatch[1]) {
     if (session.role !== "department_manager") return fail("برای دیدن فهرست مریضان باید حساب مدیر بخش داشته باشید.", 403);
     const rows = await db.prepare(
-      "SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at FROM patients p WHERE p.organization_id=? AND (EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?)) ORDER BY p.created_at DESC LIMIT 50"
-    ).bind(session.organization_id, session.department_id, session.user_id, now()).all();
+      "SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at FROM patients p WHERE p.organization_id=? AND (EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?) OR p.created_by=?) ORDER BY p.created_at DESC LIMIT 50"
+    ).bind(session.organization_id, session.department_id, session.user_id, now(), session.user_id).all();
     const patients = [];
     for (const row of rows.results || []) {
       const identity = await readIdentity(row, env, session);
@@ -181,8 +181,18 @@ export async function handlePatientApi(request, env, session, helpers) {
     const patient = await db.prepare("SELECT id FROM patients WHERE id=? AND organization_id=?")
       .bind(patientId, session.organization_id).first();
     if (!patient) return fail("پرونده مریض پیدا نشد.", 404);
+    if (code === "doctors" && !await canAccessPatient(db, session, patientId)) return fail("دسترسی به این پرونده مجاز نیست.", 403);
     const body = await bodyJson(request);
     const type = ["outpatient", "emergency", "inpatient", "follow_up"].includes(body.type) ? body.type : "outpatient";
+    let targetDepartmentId = session.department_id;
+    if (code === "reception") {
+      const targetCode = body.targetDepartmentCode || "doctors";
+      if (!["doctors", "reception"].includes(targetCode)) return fail("بخش مقصد معتبر نیست.");
+      const target = await db.prepare("SELECT id FROM departments WHERE organization_id=? AND code=? AND active=1")
+        .bind(session.organization_id, targetCode).first();
+      if (!target) return fail("بخش مقصد پیدا نشد.", 404);
+      targetDepartmentId = target.id;
+    }
     const complaint = clean(body.chiefComplaint);
     if (complaint.length > 2000) return fail("شرح مراجعه بیش از حد طولانی است.");
     const id = randomHex(16), createdAt = now();
@@ -192,8 +202,8 @@ export async function handlePatientApi(request, env, session, helpers) {
       : null;
     await db.prepare(
       "INSERT INTO patient_encounters (id,organization_id,patient_id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,created_by,assigned_department_id,attending_user_id) VALUES (?,?,?,?,?,'open',?,?,?,?,?,?)"
-    ).bind(id, session.organization_id, patientId, encounterNumber, type, encryptedComplaint, Number(env.PATIENT_DATA_KEY_VERSION || 1), createdAt, session.user_id, session.department_id, code === "doctors" ? session.user_id : null).run();
-    await audit(db, session.organization_id, session.user_id, "patient_encounter_created", "encounter", id, session.department_id, { patientId, type });
+    ).bind(id, session.organization_id, patientId, encounterNumber, type, encryptedComplaint, Number(env.PATIENT_DATA_KEY_VERSION || 1), createdAt, session.user_id, targetDepartmentId, targetDepartmentId === session.department_id && code === "doctors" ? session.user_id : null).run();
+    await audit(db, session.organization_id, session.user_id, "patient_encounter_created", "encounter", id, targetDepartmentId, { patientId, type });
     return json({ ok: true, id, encounterNumber }, 201);
   }
 
