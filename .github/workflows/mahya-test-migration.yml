@@ -63,7 +63,7 @@ jobs:
           set -euo pipefail
           result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('organizations','departments','users','management_sessions','audit_logs','department_documents');" --config=wrangler.migration.jsonc)"
           printf '%s\n' "$result"
-          printf '%s' "$result" | grep -Eq '6'
+          printf '%s' "$result" | grep -Eq '"table_count"[[:space:]]*:[[:space:]]*6'
 
       - name: Apply migration 0002 - one owner per organization
         env:
