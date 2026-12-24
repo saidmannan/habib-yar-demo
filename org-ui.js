@@ -197,7 +197,7 @@
       try{
         const data=await api("/api/org/patients/"+patientId);
         panel.replaceChildren();
-        const back=makeButton("بازگشت به فهرست");back.addEventListener("click",refreshPatients);
+        const back=makeButton("بازگشت به فهرست");back.addEventListener("click",()=>openPatientWorkspace(code));
         const title=document.createElement("strong");title.textContent=data.patient.fullName||"پرونده مریض";
         const meta=document.createElement("p");meta.textContent="شماره پرونده: "+data.patient.patientNumber+" · تماس: "+(data.patient.phone||"ثبت نشده");
         panel.append(back,title,meta);
