@@ -86,7 +86,8 @@ export async function handlePatientApi(request, env, session, helpers) {
   }
 
   const code = await departmentCode(db, session);
-  if (session.role === "department_manager" && !CLINICAL_DEPARTMENTS.has(code)) {
+  const taskOnlyRoute = path.startsWith("/api/org/tasks");
+  if (session.role === "department_manager" && !CLINICAL_DEPARTMENTS.has(code) && !(code === "finance" && taskOnlyRoute)) {
     return fail("این بخش اجازه دسترسی به پرونده‌های مریضان را ندارد.", 403);
   }
 
@@ -216,7 +217,7 @@ export async function handlePatientApi(request, env, session, helpers) {
     const patient = await db.prepare("SELECT id FROM patients WHERE id=? AND organization_id=?")
       .bind(patientId, session.organization_id).first();
     if (!patient) return fail("پرونده مریض پیدا نشد.", 404);
-    if (code === "doctors" && !await canAccessPatient(db, session, patientId)) return fail("دسترسی به این پرونده مجاز نیست.", 403);
+    if (!await canAccessPatient(db, session, patientId)) return fail("دسترسی به این پرونده مجاز نیست.", 403);
     const body = await bodyJson(request);
     const type = ["outpatient", "emergency", "inpatient", "follow_up"].includes(body.type) ? body.type : "outpatient";
     let targetDepartmentId = session.department_id;
@@ -284,7 +285,7 @@ export async function handlePatientApi(request, env, session, helpers) {
         identity_ciphertext: (await db.prepare("SELECT identity_ciphertext FROM patients WHERE id=? AND organization_id=?")
           .bind(row.patient_id, session.organization_id).first())?.identity_ciphertext }, env, session);
       tasks.push({ id: row.id, encounterId: row.encounter_id, encounterNumber: row.encounter_number,
-        patientNumber: row.patient_number, patientName: identity.fullName, type: row.task_type,
+        patientNumber: row.patient_number, patientName: code === "finance" ? null : identity.fullName, type: row.task_type,
         status: row.status, priority: row.priority, description: payload.description,
         createdAt: row.created_at, updatedAt: row.updated_at });
     }
