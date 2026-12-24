@@ -32,6 +32,7 @@
   }
   async function loadUsers(){
     const data=await api("/api/org/users"),list=$("org-users-list");if(!list)return;list.replaceChildren();
+    const departments=(await api("/api/org/departments")).departments;
     if(!data.users.length){list.textContent="هنوز حساب مدیر بخشی ساخته نشده است.";return;}
     data.users.forEach(user=>{
       const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:10px;padding:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px";
@@ -44,7 +45,11 @@
       toggle.addEventListener("click",()=>updateUser(user.id,{active:!user.active}));
       const reset=document.createElement("button");reset.type="button";reset.textContent="تغییر رمز";reset.style.background="#526b63";
       reset.addEventListener("click",()=>{const p=prompt("رمز تازه را وارد کنید (حداقل ۱۲ حرف):");if(p)updateUser(user.id,{password:p});});
-      actions.append(toggle,reset);row.append(info,actions);list.appendChild(row);
+      const department=document.createElement("select");department.style.cssText="max-width:150px;padding:7px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:10px";
+      departments.forEach(d=>{const option=document.createElement("option");option.value=d.id;option.textContent=d.name;option.selected=d.id===user.department_id;department.append(option);});
+      const move=document.createElement("button");move.type="button";move.textContent="تغییر بخش";move.style.background="#526b63";
+      move.addEventListener("click",()=>updateUser(user.id,{departmentId:department.value}));
+      actions.append(toggle,reset,department,move);row.append(info,actions);list.appendChild(row);
     });
   }
   async function createManager(event){
