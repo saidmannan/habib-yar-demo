@@ -29,6 +29,9 @@ async function hasGrant(db, session, patientId) {
 async function canAccessPatient(db, session, patientId) {
   const grant = await hasGrant(db, session, patientId);
   if (grant) return true;
+  const created = await db.prepare("SELECT id FROM patients WHERE organization_id=? AND id=? AND created_by=? LIMIT 1")
+    .bind(session.organization_id, patientId, session.user_id).first();
+  if (created) return true;
   if (session.role !== "department_manager") return false;
   const row = await db.prepare(
     "SELECT id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND assigned_department_id=? LIMIT 1"
