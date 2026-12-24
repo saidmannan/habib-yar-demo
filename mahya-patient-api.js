@@ -78,9 +78,15 @@ export async function handlePatientApi(request, env, session, helpers) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
-  if (!path.startsWith("/api/org/patients") && !path.startsWith("/api/org/encounters/") && !path.startsWith("/api/org/tasks")) return null;
+  if (!path.startsWith("/api/org/patients") && !path.startsWith("/api/org/encounters/") && !path.startsWith("/api/org/tasks") && !path.startsWith("/api/org/security/")) return null;
 
   const { db, json, fail, bodyJson, validText, randomHex, audit } = helpers;
+  if (path === "/api/org/security/health" && method === "GET") {
+    if (!["owner", "general_manager"].includes(session.role)) return fail("اجازه مشاهده وضعیت امنیت را ندارید.", 403);
+    const configured = !!env.PATIENT_DATA_ENCRYPTION_KEY;
+    const version = configured ? Number(env.PATIENT_DATA_KEY_VERSION || 1) : null;
+    return json({ encryptionConfigured: configured, keyVersion: version, patientApiEnabled: configured && !!env.ORG_DB });
+  }
   if (!env.PATIENT_DATA_ENCRYPTION_KEY) {
     return fail("رمزگذاری اطلاعات مریضان هنوز در Secrets سرور تنظیم نشده است؛ ذخیره یا نمایش اطلاعات مریض مسدود است.", 503);
   }
