@@ -36,7 +36,11 @@ async function canAccessPatient(db, session, patientId) {
   const row = await db.prepare(
     "SELECT id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND assigned_department_id=? LIMIT 1"
   ).bind(session.organization_id, patientId, session.department_id).first();
-  return !!row;
+  if (row) return true;
+  const task = await db.prepare(
+    "SELECT wt.id FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id WHERE wt.organization_id=? AND e.patient_id=? AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected') LIMIT 1"
+  ).bind(session.organization_id, patientId, session.department_id).first();
+  return !!task;
 }
 
 function encryptionContext(session, recordId, purpose) {
@@ -161,8 +165,8 @@ export async function handlePatientApi(request, env, session, helpers) {
   if (patientMatch && method === "GET" && !patientMatch[1]) {
     if (session.role !== "department_manager") return fail("برای دیدن فهرست مریضان باید حساب مدیر بخش داشته باشید.", 403);
     const rows = await db.prepare(
-      "SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at FROM patients p WHERE p.organization_id=? AND (EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?) OR p.created_by=?) ORDER BY p.created_at DESC LIMIT 50"
-    ).bind(session.organization_id, session.department_id, session.user_id, now(), session.user_id).all();
+      "SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at FROM patients p WHERE p.organization_id=? AND (EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?) OR p.created_by=? OR EXISTS (SELECT 1 FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id WHERE e.patient_id=p.id AND wt.organization_id=p.organization_id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY p.created_at DESC LIMIT 50"
+    ).bind(session.organization_id, session.department_id, session.user_id, now(), session.user_id, session.department_id).all();
     const patients = [];
     for (const row of rows.results || []) {
       const identity = await readIdentity(row, env, session);
@@ -181,8 +185,8 @@ export async function handlePatientApi(request, env, session, helpers) {
     if (!patient) return fail("پرونده مریض پیدا نشد.", 404);
     const granted = await hasGrant(db, session, patientId);
     const encounterRows = await db.prepare(
-      "SELECT id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,closed_at,assigned_department_id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND (?=1 OR assigned_department_id=?) ORDER BY opened_at DESC LIMIT 100"
-    ).bind(session.organization_id, patientId, granted ? 1 : 0, session.department_id || "").all();
+      "SELECT id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,closed_at,assigned_department_id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND (?=1 OR assigned_department_id=? OR EXISTS (SELECT 1 FROM workflow_tasks wt WHERE wt.organization_id=patient_encounters.organization_id AND wt.encounter_id=patient_encounters.id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY opened_at DESC LIMIT 100"
+    ).bind(session.organization_id, patientId, granted ? 1 : 0, session.department_id || "", session.department_id || "").all();
     const encounters = [];
     for (const row of encounterRows.results || []) {
       let chiefComplaint = null;
@@ -238,6 +242,77 @@ export async function handlePatientApi(request, env, session, helpers) {
     return json({ ok: true, id, encounterNumber }, 201);
   }
 
+  const taskCreateMatch = path.match(/^\/api\/org\/encounters\/([a-f0-9]{32})\/tasks$/i);
+  if (taskCreateMatch && method === "POST") {
+    if (session.role !== "department_manager" || code !== "doctors") return fail("ارسال درخواست بین‌بخشی فقط از بخش داکتران مجاز است.", 403);
+    const encounterId = taskCreateMatch[1];
+    const encounter = await db.prepare("SELECT id,patient_id,assigned_department_id FROM patient_encounters WHERE id=? AND organization_id=?")
+      .bind(encounterId, session.organization_id).first();
+    if (!encounter || encounter.assigned_department_id !== session.department_id) return fail("مراجعه به بخش شما اختصاص ندارد.", 404);
+    const body = await bodyJson(request);
+    const routes = { laboratory: "laboratory", radiology: "radiology", pharmacy: "pharmacy", finance: "billing" };
+    if (!routes[body.targetDepartmentCode] || !validText(body.description, 3, 2000)) return fail("بخش مقصد و شرح درخواست را درست وارد کنید.");
+    const target = await db.prepare("SELECT id FROM departments WHERE organization_id=? AND code=? AND active=1")
+      .bind(session.organization_id, body.targetDepartmentCode).first();
+    if (!target) return fail("بخش مقصد پیدا نشد.", 404);
+    const taskId = randomHex(16), createdAt = now(), taskType = routes[body.targetDepartmentCode];
+    const priority = ["low", "normal", "high", "urgent"].includes(body.priority) ? body.priority : "normal";
+    const encrypted = await encryptPatientPayload({ description: body.description.trim() }, env,
+      encryptionContext(session, taskId, "workflow_task:" + taskType));
+    await db.prepare(
+      "INSERT INTO workflow_tasks (id,organization_id,encounter_id,task_type,source_department_id,target_department_id,requested_by,status,priority,encrypted_payload,encryption_key_version,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'pending',?,?,?,?,?)"
+    ).bind(taskId, session.organization_id, encounterId, taskType, session.department_id, target.id, session.user_id,
+      priority, encrypted, Number(env.PATIENT_DATA_KEY_VERSION || 1), createdAt, createdAt).run();
+    await audit(db, session.organization_id, session.user_id, "workflow_task_created", "workflow_task", taskId, target.id,
+      { encounterId, taskType, priority });
+    await appendTimeline(db, session, env, randomHex, encounter.patient_id, encounterId, "workflow_task_created",
+      session.department_id, { taskId, taskType, targetDepartmentCode: body.targetDepartmentCode, priority });
+    return json({ ok: true, taskId }, 201);
+  }
+
+  if (path === "/api/org/tasks" && method === "GET") {
+    if (session.role !== "department_manager") return fail("فقط مدیر بخش می‌تواند درخواست‌های بخش را ببیند.", 403);
+    const rows = await db.prepare(
+      "SELECT wt.id,wt.encounter_id,wt.task_type,wt.status,wt.priority,wt.encrypted_payload,wt.created_at,wt.updated_at,e.patient_id,e.encounter_number,p.patient_number FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id JOIN patients p ON p.id=e.patient_id AND p.organization_id=e.organization_id WHERE wt.organization_id=? AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected') ORDER BY CASE wt.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,wt.created_at LIMIT 100"
+    ).bind(session.organization_id, session.department_id).all();
+    const tasks = [];
+    for (const row of rows.results || []) {
+      const payload = await decryptPatientPayload(row.encrypted_payload, env,
+        encryptionContext(session, row.id, "workflow_task:" + row.task_type));
+      const identity = await readIdentity({ id: row.patient_id,
+        identity_ciphertext: (await db.prepare("SELECT identity_ciphertext FROM patients WHERE id=? AND organization_id=?")
+          .bind(row.patient_id, session.organization_id).first())?.identity_ciphertext }, env, session);
+      tasks.push({ id: row.id, encounterId: row.encounter_id, encounterNumber: row.encounter_number,
+        patientNumber: row.patient_number, patientName: identity.fullName, type: row.task_type,
+        status: row.status, priority: row.priority, description: payload.description,
+        createdAt: row.created_at, updatedAt: row.updated_at });
+    }
+    await audit(db, session.organization_id, session.user_id, "workflow_task_list_read", "workflow_task", null,
+      session.department_id, { count: tasks.length });
+    return json({ tasks });
+  }
+
+  const taskStatusMatch = path.match(/^\/api\/org\/tasks\/([a-f0-9]{32})\/status$/i);
+  if (taskStatusMatch && method === "POST") {
+    if (session.role !== "department_manager") return fail("فقط مدیر بخش می‌تواند وضعیت درخواست را تغییر دهد.", 403);
+    const taskId = taskStatusMatch[1], body = await bodyJson(request);
+    if (!["accepted", "in_progress", "completed", "rejected"].includes(body.status)) return fail("وضعیت درخواست معتبر نیست.");
+    const task = await db.prepare(
+      "SELECT id,assigned_to,status FROM workflow_tasks WHERE id=? AND organization_id=? AND target_department_id=?"
+    ).bind(taskId, session.organization_id, session.department_id).first();
+    if (!task || ["cancelled", "rejected", "completed"].includes(task.status)) return fail("درخواست فعال پیدا نشد.", 404);
+    if (task.assigned_to && task.assigned_to !== session.user_id) return fail("این درخواست به مدیر دیگری سپرده شده است.", 403);
+    const assignedTo = body.status === "accepted" || body.status === "in_progress" || body.status === "completed"
+      ? session.user_id : task.assigned_to;
+    const updatedAt = now();
+    await db.prepare("UPDATE workflow_tasks SET status=?,assigned_to=?,updated_at=?,completed_at=? WHERE id=? AND organization_id=? AND target_department_id=?")
+      .bind(body.status, assignedTo, updatedAt, body.status === "completed" ? updatedAt : null,
+        taskId, session.organization_id, session.department_id).run();
+    await audit(db, session.organization_id, session.user_id, "workflow_task_status_changed", "workflow_task", taskId,
+      session.department_id, { status: body.status });
+    return json({ ok: true });
+  }
+
   const recordsMatch = path.match(/^\/api\/org\/encounters\/([a-f0-9]{32})\/records$/i);
   if (recordsMatch && (method === "GET" || method === "POST")) {
     if (!["department_manager", "owner", "general_manager"].includes(session.role)) return fail("دسترسی به یادداشت‌های بالینی مجاز نیست.", 403);
@@ -247,7 +322,10 @@ export async function handlePatientApi(request, env, session, helpers) {
     ).bind(encounterId, session.organization_id).first();
     if (!encounter) return fail("مراجعه پیدا نشد.", 404);
     const granted = await hasGrant(db, session, encounter.patient_id);
-    if (!granted && (session.role !== "department_manager" || encounter.assigned_department_id !== session.department_id)) {
+    const taskAccess = session.role === "department_manager" && await db.prepare(
+      "SELECT id FROM workflow_tasks WHERE organization_id=? AND encounter_id=? AND target_department_id=? AND status NOT IN ('cancelled','rejected') LIMIT 1"
+    ).bind(session.organization_id, encounterId, session.department_id).first();
+    if (!granted && (session.role !== "department_manager" || (encounter.assigned_department_id !== session.department_id && !taskAccess))) {
       return fail("این مراجعه به بخش شما اختصاص ندارد.", 403);
     }
     if (method === "GET") {
