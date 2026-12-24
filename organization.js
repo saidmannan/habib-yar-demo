@@ -126,14 +126,20 @@ export async function handleOrganizationRequest(request,env){
    if(b.active!==undefined&&typeof b.active!=="boolean")return fail("وضعیت حساب معتبر نیست.");
    if(b.password!==undefined&&!validText(b.password,12,128))return fail("رمز جدید باید حداقل ۱۲ حرف باشد.");
    if(b.displayName!==undefined&&!validText(b.displayName,2,100))return fail("نام نمایشی معتبر نیست.");
+   if(b.departmentId!==undefined&&!validText(b.departmentId,1,100))return fail("بخش انتخاب‌شده معتبر نیست.");
+   if(b.departmentId!==undefined){
+    const department=await db.prepare("SELECT id FROM departments WHERE id=? AND organization_id=? AND active=1").bind(b.departmentId,session.organization_id).first();
+    if(!department)return fail("بخش انتخاب‌شده در این سازمان فعال نیست.",404);
+   }
    const sets=[],vals=[];
    if(b.active!==undefined){sets.push("active=?");vals.push(b.active?1:0);}
    if(b.displayName!==undefined){sets.push("display_name=?");vals.push(b.displayName.trim());}
+   if(b.departmentId!==undefined){sets.push("department_id=?");vals.push(b.departmentId);}
    if(b.password!==undefined){const salt=randomHex(16),hash=await passwordHash(b.password,salt);sets.push("password_hash=?","password_salt=?","password_iterations=?","must_change_password=1");vals.push(hash,salt,PBKDF2_ITERATIONS);}
    if(!sets.length)return fail("هیچ تغییری فرستاده نشده است.");
    sets.push("updated_at=?");vals.push(Date.now(),id,session.organization_id);
    await db.prepare("UPDATE users SET "+sets.join(",")+" WHERE id=? AND organization_id=?").bind(...vals).run();
-   if(b.active===false||b.password!==undefined)await db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(Date.now(),id).run();
+   if(b.active===false||b.password!==undefined||b.departmentId!==undefined)await db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(Date.now(),id).run();
    await audit(db,session.organization_id,session.user_id,"department_manager_updated","user",id,target.department_id,{active:b.active,passwordChanged:b.password!==undefined,displayNameChanged:b.displayName!==undefined});
    return json({ok:true});
   }
