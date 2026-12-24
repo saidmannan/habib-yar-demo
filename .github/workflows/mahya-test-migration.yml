@@ -61,9 +61,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('organizations','departments','users','management_sessions','audit_logs','department_documents');" --config=wrangler.migration.jsonc)"
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('organizations','departments','users','management_sessions','audit_logs','department_documents');" --config=wrangler.migration.jsonc)"
           printf '%s\n' "$result"
-          printf '%s' "$result" | grep -Eq '"table_count"[[:space:]]*:[[:space:]]*6'
+          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 6' >/dev/null
 
       - name: Apply migration 0002 - one owner per organization
         env:
@@ -84,6 +84,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('patients','patient_encounters','clinical_records','workflow_tasks','patient_timeline_events','patient_access_grants');" --config=wrangler.migration.jsonc)"
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('patients','patient_encounters','clinical_records','workflow_tasks','patient_timeline_events','patient_access_grants');" --config=wrangler.migration.jsonc)"
           printf '%s\n' "$result"
-          printf '%s' "$result" | grep -Eq '6'
+          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 6' >/dev/null
