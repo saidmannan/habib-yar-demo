@@ -1,3 +1,5 @@
+import { handlePatientApi } from "./mahya-patient-api.js";
+
 const COOKIE = "hy_org_session";
 const SESSION_SECONDS = 8 * 60 * 60;
 const PBKDF2_ITERATIONS = 100000;
@@ -90,6 +92,8 @@ export async function handleOrganizationRequest(request,env){
    return json({ok:true,message:"رمز تغییر کرد؛ لطفاً دوباره وارد شوید."},200,{"set-cookie":cookieHeader("",0)});
   }
   if(session.must_change_password)return fail("برای ادامه، ابتدا باید رمز موقت خود را تغییر دهید.",403);
+  const patientResponse = await handlePatientApi(request, env, session, { db, json, fail, bodyJson, validText, randomHex, audit });
+  if(patientResponse)return patientResponse;
   const canManage=session.role==="owner"||session.role==="general_manager";
   if(path==="/api/org/departments"&&method==="GET"){
    const rows=await db.prepare("SELECT id,code,name FROM departments WHERE organization_id=? AND active=1 ORDER BY name").bind(session.organization_id).all();
