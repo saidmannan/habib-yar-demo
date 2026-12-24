@@ -139,9 +139,99 @@
     form.addEventListener("submit",async event=>{event.preventDefault();submit.disabled=true;status.textContent="در حال ثبت…";try{await api("/api/org/inventory",{method:"POST",body:JSON.stringify({name:name.value,sku:sku.value,unit:unit.value,quantity:qty.value,minQuantity:min.value})});form.reset();qty.value="0";min.value="0";status.textContent="جنس با موفقیت ثبت شد.";await refreshInventory();}catch(e){status.textContent=e.message;}finally{submit.disabled=false;}});
     await refreshInventory();
   }
+  async function openPatientWorkspace(code){
+    const detail=$("module-detail");if(!detail)return;
+    detail.replaceChildren();
+    const heading=document.createElement("strong");heading.textContent="پرونده‌های مریضان";
+    const intro=document.createElement("p");intro.textContent="این محیط فقط برای آزمایش با اطلاعات ساختگی است؛ اطلاعات واقعی مریضان را وارد نکنید.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#9a5b18;margin:6px 0";
+    const panel=document.createElement("div");panel.style.cssText="display:grid;gap:10px;margin-top:12px";
+    detail.append(heading,intro,status,panel);
+    const makeField=(placeholder,type="text")=>{const el=document.createElement("input");el.placeholder=placeholder;el.type=type;el.style.cssText="min-width:0;width:100%;padding:10px;border:1px solid #dce8e4;border-radius:9px;font:inherit;font-size:12px";return el;};
+    const makeButton=(label)=>{const el=document.createElement("button");el.type="button";el.textContent=label;el.style.cssText="border:0;border-radius:8px;padding:9px 12px;background:#0f766e;color:white;font:inherit;font-size:11px";return el;};
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";
+    const refreshPatients=async()=>{
+      list.replaceChildren();status.textContent="در حال دریافت پرونده‌ها…";
+      try{
+        const data=await api("/api/org/patients");
+        if(!data.patients.length){status.textContent="هنوز پرونده‌ای برای این بخش ثبت نشده است.";return;}
+        status.textContent="تعداد پرونده‌های قابل دسترس: "+data.patients.length;
+        data.patients.forEach(patient=>{
+          const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid #e2ece7;border-radius:10px;padding:10px";
+          const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("small");
+          name.textContent=patient.fullName||"بدون نام";name.style.fontSize="12px";
+          meta.textContent=patient.patientNumber;meta.style.cssText="display:block;color:#71877f;font-size:10px;margin-top:4px";
+          info.append(name,meta);const open=makeButton("باز کردن پرونده");
+          open.addEventListener("click",()=>openPatient(patient.id));row.append(info,open);list.append(row);
+        });
+      }catch(e){status.textContent=e.message;}
+    };
+    const openPatient=async patientId=>{
+      try{
+        const data=await api("/api/org/patients/"+patientId);
+        panel.replaceChildren();
+        const back=makeButton("بازگشت به فهرست");back.addEventListener("click",refreshPatients);
+        const title=document.createElement("strong");title.textContent=data.patient.fullName||"پرونده مریض";
+        const meta=document.createElement("p");meta.textContent="شماره پرونده: "+data.patient.patientNumber+" · تماس: "+(data.patient.phone||"ثبت نشده");
+        panel.append(back,title,meta);
+        if(!data.encounters.length){const empty=document.createElement("p");empty.textContent="برای این بخش هنوز مراجعۀ قابل مشاهده ثبت نشده است.";panel.append(empty);}
+        data.encounters.forEach(encounter=>{
+          const box=document.createElement("section");box.style.cssText="border:1px solid #dce8e4;border-radius:10px;padding:10px;display:grid;gap:7px";
+          const label=document.createElement("strong");label.textContent=encounter.encounterNumber+" · "+encounter.type+" · "+encounter.status;
+          const complaint=document.createElement("p");complaint.textContent=encounter.chiefComplaint?.text||"شرح مراجعه ثبت نشده است.";
+          box.append(label,complaint);
+          const records=document.createElement("div");records.style.cssText="display:grid;gap:6px";
+          const loadRecords=async()=>{
+            try{
+              const result=await api("/api/org/encounters/"+encounter.id+"/records");records.replaceChildren();
+              result.records.forEach(record=>{const p=document.createElement("p");p.style.cssText="margin:0;padding:7px;background:#f5f8f6;border-radius:7px;font-size:11px";p.textContent=record.type+" — "+(record.payload.text||JSON.stringify(record.payload));records.append(p);});
+              if(!result.records.length){const p=document.createElement("small");p.textContent="یادداشتی ثبت نشده است.";records.append(p);}
+            }catch(e){const p=document.createElement("small");p.textContent=e.message;records.replaceChildren(p);}
+          };
+          const allowed={
+            doctors:[["clinical_note","یادداشت بالینی"],["diagnosis","تشخیص"],["prescription","نسخه"],["discharge_summary","خلاصه رخصتی"]],
+            nursing:[["clinical_note","یادداشت پرستاری"]],
+            laboratory:[["lab_result","نتیجه لابراتوار"]],
+            radiology:[["imaging_report","گزارش تصویربرداری"]],
+            pharmacy:[["other","یادداشت دواخانه"]]
+          }[code]||[];
+          if(allowed.length){
+            const form=document.createElement("form");form.style.cssText="display:grid;gap:7px";
+            const type=document.createElement("select");allowed.forEach(([value,labelText])=>{const option=document.createElement("option");option.value=value;option.textContent=labelText;type.append(option);});
+            const content=document.createElement("textarea");content.placeholder="متن یادداشت یا نتیجه را وارد کنید";content.required=true;content.rows=3;content.style.cssText="width:100%;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
+            const save=makeButton("ثبت یادداشت رمزگذاری‌شده");save.type="submit";
+            form.append(type,content,save);
+            form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/encounters/"+encounter.id+"/records",{method:"POST",body:JSON.stringify({type:type.value,payload:{text:content.value.trim()}})});content.value="";await loadRecords();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+            box.append(form);
+          }
+          box.append(records);panel.append(box);loadRecords();
+        });
+      }catch(e){status.textContent=e.message;}
+    };
+    if(code==="reception"){
+      const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+      const fullName=makeField("نام کامل مریض *"),phone=makeField("شماره تماس"),nationalId=makeField("شماره تذکره (اختیاری)"),birthDate=makeField("تاریخ تولد (اختیاری)");
+      const submit=makeButton("ثبت مریض و فرستادن به داکتران");submit.type="submit";
+      form.append(fullName,phone,nationalId,birthDate,submit);
+      form.addEventListener("submit",async event=>{
+        event.preventDefault();submit.disabled=true;status.textContent="در حال ثبت پرونده…";
+        try{
+          const patient=await api("/api/org/patients",{method:"POST",body:JSON.stringify({fullName:fullName.value.trim(),phone:phone.value.trim(),nationalId:nationalId.value.trim(),birthDate:birthDate.value.trim()})});
+          await api("/api/org/patients/"+patient.id+"/encounters",{method:"POST",body:JSON.stringify({type:"outpatient",targetDepartmentCode:"doctors"})});
+          form.reset();status.textContent="پرونده ثبت و برای بخش داکتران فرستاده شد. شماره: "+patient.patientNumber;await refreshPatients();
+        }catch(e){status.textContent=e.message;}finally{submit.disabled=false;}
+      });
+      panel.append(form);
+    }
+    const refresh=makeButton("تازه‌سازی فهرست");refresh.addEventListener("click",refreshPatients);panel.append(refresh,list);
+    await refreshPatients();
+  }
+
   function showModule(card){
     const detail=$("module-detail");if(!detail)return;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
+    const code=(currentUser?.departmentId||"").split(":").pop();
+    if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){openPatientWorkspace(code);return;}
     detail.replaceChildren();const heading=document.createElement("strong"),paragraph=document.createElement("p");heading.textContent=card.dataset.module||"بخش انتخاب‌شده";paragraph.textContent=card.dataset.detail||"برای این بخش توضیحات بیشتری ثبت نشده است.";detail.append(heading,paragraph);
   }
 
