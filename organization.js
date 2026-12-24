@@ -132,6 +132,52 @@ export async function handleOrganizationRequest(request,env){
    await audit(db,session.organization_id,session.user_id,"department_manager_updated","user",id,target.department_id,{active:b.active,passwordChanged:b.password!==undefined,displayNameChanged:b.displayName!==undefined});
    return json({ok:true});
   }
+
+  if(path==="/api/org/inventory"&&(method==="GET"||method==="POST")){
+   const logisticsId=session.organization_id+":logistics";
+   if(session.role==="department_manager"&&session.department_id!==logisticsId)return fail("دسترسی شما به گدام و تدارکات مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS inventory_items (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, department_id TEXT NOT NULL, sku TEXT, name TEXT NOT NULL, unit TEXT NOT NULL, quantity REAL NOT NULL DEFAULT 0, min_quantity REAL NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS inventory_items_org_sku ON inventory_items(organization_id,sku) WHERE sku IS NOT NULL AND sku<>''").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS inventory_movements (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, item_id TEXT NOT NULL, movement_type TEXT NOT NULL, quantity REAL NOT NULL, note TEXT, actor_user_id TEXT, created_at INTEGER NOT NULL)").run();
+   if(method==="GET"){
+    const rows=await db.prepare("SELECT id,sku,name,unit,quantity,min_quantity,active,updated_at FROM inventory_items WHERE organization_id=? AND department_id=? ORDER BY name").bind(session.organization_id,logisticsId).all();
+    const movements=await db.prepare("SELECT m.id,m.movement_type,m.quantity,m.note,m.created_at,i.name AS item_name FROM inventory_movements m JOIN inventory_items i ON i.id=m.item_id WHERE m.organization_id=? ORDER BY m.created_at DESC LIMIT 30").bind(session.organization_id).all();
+    return json({items:rows.results||[],movements:movements.results||[]});
+   }
+   if(session.role==="department_manager"&&session.department_id!==logisticsId)return fail("فقط مدیر گدام می‌تواند اقلام را ثبت کند.",403);
+   if(!canManage&&session.role!=="department_manager")return fail("اجازه ثبت اقلام را ندارید.",403);
+   const b=await bodyJson(request);
+   if(!validText(b.name,2,120)||!validText(b.unit,1,30))return fail("نام جنس و واحد اندازه‌گیری را وارد کنید.");
+   const quantity=Number(b.quantity??0),minimum=Number(b.minQuantity??0);
+   if(!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<0||minimum<0||quantity>100000000||minimum>100000000)return fail("مقدار موجودی یا حداقل موجودی معتبر نیست.");
+   const id=randomHex(16),now=Date.now();
+   try{
+    await db.prepare("INSERT INTO inventory_items (id,organization_id,department_id,sku,name,unit,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,logisticsId,validText(b.sku,1,50)?b.sku.trim():null,b.name.trim(),b.unit.trim(),quantity,minimum,session.user_id,now,now).run();
+   }catch(e){if(String(e).includes("UNIQUE"))return fail("این کود جنس قبلاً ثبت شده است.",409);throw e;}
+   if(quantity>0)await db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now).run();
+   await audit(db,session.organization_id,session.user_id,"inventory_item_created","inventory_item",id,logisticsId,{name:b.name.trim()});
+   return json({ok:true,id},201);
+  }
+  if(path==="/api/org/inventory/movements"&&method==="POST"){
+   const logisticsId=session.organization_id+":logistics";
+   if(session.role==="department_manager"&&session.department_id!==logisticsId)return fail("دسترسی شما به گدام و تدارکات مجاز نیست.",403);
+   if(!canManage&&session.role!=="department_manager")return fail("اجازه ثبت گردش اجناس را ندارید.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS inventory_items (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, department_id TEXT NOT NULL, sku TEXT, name TEXT NOT NULL, unit TEXT NOT NULL, quantity REAL NOT NULL DEFAULT 0, min_quantity REAL NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS inventory_movements (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, item_id TEXT NOT NULL, movement_type TEXT NOT NULL, quantity REAL NOT NULL, note TEXT, actor_user_id TEXT, created_at INTEGER NOT NULL)").run();
+   const b=await bodyJson(request),amount=Number(b.quantity);
+   if(!validText(b.itemId,1,80)||!["in","out"].includes(b.type)||!Number.isFinite(amount)||amount<=0||amount>100000000)return fail("جنس، نوع گردش و مقدار معتبر را وارد کنید.");
+   const item=await db.prepare("SELECT id,quantity,name FROM inventory_items WHERE id=? AND organization_id=? AND department_id=? AND active=1").bind(b.itemId,session.organization_id,logisticsId).first();
+   if(!item)return fail("جنس پیدا نشد.",404);
+   if(b.type==="out"&&Number(item.quantity)<amount)return fail("موجودی کافی نیست؛ مقدار خروج از موجودی فعلی بیشتر است.",409);
+   const next=b.type==="in"?Number(item.quantity)+amount:Number(item.quantity)-amount,now=Date.now();
+   await db.batch([
+    db.prepare("UPDATE inventory_items SET quantity=?,updated_at=? WHERE id=? AND organization_id=?").bind(next,now,item.id,session.organization_id),
+    db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now)
+   ]);
+   await audit(db,session.organization_id,session.user_id,b.type==="in"?"inventory_stock_in":"inventory_stock_out","inventory_item",item.id,logisticsId,{quantity:amount});
+   return json({ok:true,quantity:next});
+  }
+
   return fail("مسیر درخواستی سازمانی پیدا نشد.",404);
  }catch(error){return fail("در پردازش درخواست سازمانی خطا رخ داد: "+String(error?.message||error).slice(0,180),500);}
 }
