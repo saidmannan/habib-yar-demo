@@ -5,6 +5,10 @@
 
 PRAGMA foreign_keys = ON;
 
+-- Enable composite user-to-organization foreign keys for every workflow record.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_id_org_unique
+  ON users(id, organization_id);
+
 CREATE TABLE IF NOT EXISTS patients (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -16,7 +20,9 @@ CREATE TABLE IF NOT EXISTS patients (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE (organization_id, patient_number),
-  UNIQUE (id, organization_id)
+  UNIQUE (id, organization_id),
+  FOREIGN KEY (created_by, organization_id)
+    REFERENCES users(id, organization_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_patients_org_created
@@ -43,7 +49,11 @@ CREATE TABLE IF NOT EXISTS patient_encounters (
   FOREIGN KEY (patient_id, organization_id)
     REFERENCES patients(id, organization_id),
   FOREIGN KEY (assigned_department_id, organization_id)
-    REFERENCES departments(id, organization_id)
+    REFERENCES departments(id, organization_id),
+  FOREIGN KEY (created_by, organization_id)
+    REFERENCES users(id, organization_id),
+  FOREIGN KEY (attending_user_id, organization_id)
+    REFERENCES users(id, organization_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_encounters_patient
@@ -71,7 +81,9 @@ CREATE TABLE IF NOT EXISTS clinical_records (
   FOREIGN KEY (encounter_id, organization_id)
     REFERENCES patient_encounters(id, organization_id),
   FOREIGN KEY (department_id, organization_id)
-    REFERENCES departments(id, organization_id)
+    REFERENCES departments(id, organization_id),
+  FOREIGN KEY (author_user_id, organization_id)
+    REFERENCES users(id, organization_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_clinical_records_encounter
@@ -106,7 +118,11 @@ CREATE TABLE IF NOT EXISTS workflow_tasks (
   FOREIGN KEY (source_department_id, organization_id)
     REFERENCES departments(id, organization_id),
   FOREIGN KEY (target_department_id, organization_id)
-    REFERENCES departments(id, organization_id)
+    REFERENCES departments(id, organization_id),
+  FOREIGN KEY (requested_by, organization_id)
+    REFERENCES users(id, organization_id),
+  FOREIGN KEY (assigned_to, organization_id)
+    REFERENCES users(id, organization_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_workflow_tasks_queue
@@ -134,7 +150,9 @@ CREATE TABLE IF NOT EXISTS patient_timeline_events (
   FOREIGN KEY (workflow_task_id, organization_id)
     REFERENCES workflow_tasks(id, organization_id),
   FOREIGN KEY (department_id, organization_id)
-    REFERENCES departments(id, organization_id)
+    REFERENCES departments(id, organization_id),
+  FOREIGN KEY (actor_user_id, organization_id)
+    REFERENCES users(id, organization_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_patient_timeline
@@ -153,7 +171,11 @@ CREATE TABLE IF NOT EXISTS patient_access_grants (
   revoked_at INTEGER,
   created_at INTEGER NOT NULL,
   FOREIGN KEY (patient_id, organization_id)
-    REFERENCES patients(id, organization_id)
+    REFERENCES patients(id, organization_id),
+  FOREIGN KEY (user_id, organization_id)
+    REFERENCES users(id, organization_id),
+  FOREIGN KEY (granted_by, organization_id)
+    REFERENCES users(id, organization_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_patient_access_grants_user
