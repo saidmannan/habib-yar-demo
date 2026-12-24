@@ -1,0 +1,89 @@
+name: Apply MAHYA test D1 migrations
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migrate-test-database:
+    if: github.ref == 'refs/heads/feature/organization-accounts-rbac'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the test branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/organization-accounts-rbac
+
+      - name: Verify target and migration files
+        shell: bash
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test "$D1_DATABASE_ID" = "efa70794-0a1a-49cb-b983-63ee47ea1470"
+          test -f migrations/0001_organization_accounts.sql
+          test -f migrations/0002_single_owner_per_org.sql
+          test -f migrations/0003_mahya_patient_workflow.sql
+
+      - name: Create an explicit test-only Wrangler config
+        shell: bash
+        run: |
+          cat > wrangler.migration.jsonc <<'JSON'
+          {
+            "name": "mahya-test-migration",
+            "main": "worker.js",
+            "compatibility_date": "2025-06-01",
+            "d1_databases": [
+              {
+                "binding": "ORG_DB",
+                "database_name": "habib-yar-org-test",
+                "database_id": "efa70794-0a1a-49cb-b983-63ee47ea1470"
+              }
+            ]
+          }
+          JSON
+
+      - name: Apply migration 0001 - organization foundation
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0001_organization_accounts.sql --config=wrangler.migration.jsonc
+
+      - name: Verify organization foundation tables
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('organizations','departments','users','management_sessions','audit_logs','department_documents');" --config=wrangler.migration.jsonc)"
+          printf '%s\n' "$result"
+          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 6' >/dev/null
+
+      - name: Apply migration 0002 - one owner per organization
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0002_single_owner_per_org.sql --config=wrangler.migration.jsonc
+
+      - name: Apply migration 0003 - MAHYA patient workflow foundation
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0003_mahya_patient_workflow.sql --config=wrangler.migration.jsonc
+
+      - name: Verify all six MAHYA workflow tables
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('patients','patient_encounters','clinical_records','workflow_tasks','patient_timeline_events','patient_access_grants');" --config=wrangler.migration.jsonc)"
+          printf '%s\n' "$result"
+          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 6' >/dev/null
