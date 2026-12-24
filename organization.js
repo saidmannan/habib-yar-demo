@@ -89,6 +89,7 @@ export async function handleOrganizationRequest(request,env){
    await audit(db,session.organization_id,session.user_id,"password_changed","user",session.user_id);
    return json({ok:true,message:"رمز تغییر کرد؛ لطفاً دوباره وارد شوید."},200,{"set-cookie":cookieHeader("",0)});
   }
+  if(session.must_change_password)return fail("برای ادامه، ابتدا باید رمز موقت خود را تغییر دهید.",403);
   const canManage=session.role==="owner"||session.role==="general_manager";
   if(path==="/api/org/departments"&&method==="GET"){
    const rows=await db.prepare("SELECT id,code,name FROM departments WHERE organization_id=? AND active=1 ORDER BY name").bind(session.organization_id).all();
