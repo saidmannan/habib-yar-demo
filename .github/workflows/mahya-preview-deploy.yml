@@ -28,4 +28,5 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx --yes wrangler@4 deploy --dry-run --outdir=/tmp/mahya-preview-build --config=wrangler.mahya-preview.jsonc
           npx --yes wrangler@4 deploy --config=wrangler.mahya-preview.jsonc
