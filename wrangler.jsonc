@@ -4,5 +4,13 @@
   "compatibility_date": "2025-06-01",
   "ai": {
     "binding": "AI"
+  },
+  "previews": {
+    "kv_namespaces": [
+      {
+        "binding": "MANAGEMENT_SESSIONS",
+        "id": "37b90f0bfb304f97a5705623bb0ca505"
+      }
+    ]
   }
 }
