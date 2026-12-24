@@ -275,17 +275,19 @@ export async function handlePatientApi(request, env, session, helpers) {
   if (path === "/api/org/tasks" && method === "GET") {
     if (session.role !== "department_manager") return fail("فقط مدیر بخش می‌تواند درخواست‌های بخش را ببیند.", 403);
     const rows = await db.prepare(
-      "SELECT wt.id,wt.encounter_id,wt.task_type,wt.status,wt.priority,wt.encrypted_payload,wt.created_at,wt.updated_at,e.patient_id,e.encounter_number,p.patient_number FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id JOIN patients p ON p.id=e.patient_id AND p.organization_id=e.organization_id WHERE wt.organization_id=? AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected') ORDER BY CASE wt.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,wt.created_at LIMIT 100"
+      "SELECT wt.id,wt.encounter_id,wt.task_type,wt.status,wt.priority,wt.encrypted_payload,wt.created_at,wt.updated_at,e.patient_id,e.encounter_number,p.patient_number,p.identity_ciphertext FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id JOIN patients p ON p.id=e.patient_id AND p.organization_id=e.organization_id WHERE wt.organization_id=? AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected') ORDER BY CASE wt.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,wt.created_at LIMIT 100"
     ).bind(session.organization_id, session.department_id).all();
     const tasks = [];
     for (const row of rows.results || []) {
       const payload = await decryptPatientPayload(row.encrypted_payload, env,
         encryptionContext(session, row.id, "workflow_task:" + row.task_type));
-      const identity = await readIdentity({ id: row.patient_id,
-        identity_ciphertext: (await db.prepare("SELECT identity_ciphertext FROM patients WHERE id=? AND organization_id=?")
-          .bind(row.patient_id, session.organization_id).first())?.identity_ciphertext }, env, session);
+      let patientName = null;
+      if (code !== "finance") {
+        const identity = await readIdentity({ id: row.patient_id, identity_ciphertext: row.identity_ciphertext }, env, session);
+        patientName = identity.fullName;
+      }
       tasks.push({ id: row.id, encounterId: row.encounter_id, encounterNumber: row.encounter_number,
-        patientNumber: row.patient_number, patientName: code === "finance" ? null : identity.fullName, type: row.task_type,
+        patientNumber: row.patient_number, patientName, type: row.task_type,
         status: row.status, priority: row.priority, description: payload.description,
         createdAt: row.created_at, updatedAt: row.updated_at });
     }
