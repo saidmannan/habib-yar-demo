@@ -4,7 +4,7 @@
 
 The organization schema migrations have been applied to the dedicated test D1 database. The patient API and encryption implementation currently live on `feature/organization-accounts-rbac`; they are not a declaration that the system is ready for real patient information.
 
-**Never enter real patient information until all items in the release gate below are completed and independently tested.** The public demo and production worker must not receive the test encryption key or test patient data.
+**Never enter real patient information until all items in the release gate below are completed and independently tested.** The public demo and production worker must not receive the test bootstrap secret, test encryption key, or test patient data.
 
 ## Application-layer encryption
 
@@ -15,9 +15,11 @@ The organization schema migrations have been applied to the dedicated test D1 da
 - Payloads are limited to 64 KiB per encrypted field.
 - The key is never stored in D1 or in source control.
 
-## Required Cloudflare secret (test environment only)
+## Required Cloudflare secrets (isolated test Worker only)
 
-Set a random 32-byte key as a Worker secret named `PATIENT_DATA_ENCRYPTION_KEY` in the **test/preview Worker environment only**. The accepted value is exactly 64 hexadecimal characters (32 bytes). Optionally set `PATIENT_DATA_KEY_VERSION=1` as a non-secret variable. Do not paste the key into GitHub, chat, source files, or screenshots. Keep a protected offline backup; losing the key makes encrypted records unreadable.
+Before the one-time owner bootstrap, set a strong random Worker secret named `ORG_BOOTSTRAP_SECRET` on the isolated `mahya-preview` Worker. The bootstrap page is `/org-bootstrap`; it is hidden unless that secret exists. After the first owner account is created, keep the bootstrap secret private and do not share it.
+
+Set a random 32-byte key as a Worker secret named `PATIENT_DATA_ENCRYPTION_KEY` in the **isolated `mahya-preview` Worker only**. The accepted value is exactly 64 hexadecimal characters (32 bytes). The preview Worker configuration already sets `PATIENT_DATA_KEY_VERSION=1` as a non-secret variable. Do not paste the key into GitHub, chat, source files, or screenshots. Keep a protected offline backup; losing the key makes encrypted records unreadable.
 
 The current implementation supports one active key version. It intentionally refuses to decrypt a record whose key version differs from the configured version. A formal key-rotation and recovery procedure must be implemented and tested before any production deployment.
 
