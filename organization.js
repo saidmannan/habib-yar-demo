@@ -2,7 +2,7 @@ import { handlePatientApi } from "./mahya-patient-api.js";
 
 const COOKIE = "hy_org_session";
 const SESSION_SECONDS = 8 * 60 * 60;
-const PBKDF2_ITERATIONS = 100000;
+const PBKDF2_ITERATIONS = 310000;
 const DEPARTMENTS = [
   ["finance","مالی"],["information","معلومات"],["pharmacy","دواخانه"],
   ["logistics","لوجستیک و گدام"],["hr","منابع بشری"],["laboratory","لابراتوار"],
