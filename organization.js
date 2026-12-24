@@ -99,6 +99,44 @@ export async function handleOrganizationRequest(request,env){
    const rows=await db.prepare("SELECT id,code,name FROM departments WHERE organization_id=? AND active=1 ORDER BY name").bind(session.organization_id).all();
    return json({departments:rows.results||[]});
   }
+  if(path==="/api/org/general-managers"&&method==="GET"){
+   if(session.role!=="owner")return fail("فقط مالک سازمان می‌تواند حساب‌های مدیر عمومی را مدیریت کند.",403);
+   const rows=await db.prepare("SELECT id,username,display_name,active,must_change_password,created_at,last_login_at FROM users WHERE organization_id=? AND role='general_manager' ORDER BY display_name").bind(session.organization_id).all();
+   return json({users:rows.results||[]});
+  }
+  if(path==="/api/org/general-managers"&&method==="POST"){
+   if(session.role!=="owner")return fail("فقط مالک سازمان می‌تواند مدیر عمومی بسازد.",403);
+   const b=await bodyJson(request);
+   if(!validText(b.username,3,50)||!validText(b.displayName,2,100)||!validText(b.password,12,128))return fail("نام، شناسه کاربری و رمز حداقل ۱۲ حرفی لازم است.");
+   const id=randomHex(16),salt=randomHex(16),hash=await passwordHash(b.password,salt),now=Date.now();
+   try{
+    await db.prepare("INSERT INTO users (id,organization_id,username,display_name,role,department_id,password_hash,password_salt,password_iterations,active,must_change_password,created_by,created_at,updated_at) VALUES (?,?,?,?,'general_manager',NULL,?,?,?,1,1,?,?,?)")
+      .bind(id,session.organization_id,b.username.trim().toLowerCase(),b.displayName.trim(),hash,salt,PBKDF2_ITERATIONS,session.user_id,now,now).run();
+   }catch(e){if(String(e).includes("UNIQUE"))return fail("این شناسه قبلاً استفاده شده است.",409);throw e;}
+   await audit(db,session.organization_id,session.user_id,"general_manager_created","user",id);
+   return json({ok:true,id},201);
+  }
+  const generalManagerMatch=path.match(/^\/api\/org\/general-managers\/([a-f0-9]+)$/);
+  if(generalManagerMatch&&method==="PATCH"){
+   if(session.role!=="owner")return fail("فقط مالک سازمان می‌تواند حساب مدیر عمومی را تغییر دهد.",403);
+   const id=generalManagerMatch[1],b=await bodyJson(request);
+   const target=await db.prepare("SELECT id FROM users WHERE id=? AND organization_id=? AND role='general_manager'").bind(id,session.organization_id).first();
+   if(!target)return fail("حساب مدیر عمومی پیدا نشد.",404);
+   if(b.active!==undefined&&typeof b.active!=="boolean")return fail("وضعیت حساب معتبر نیست.");
+   if(b.password!==undefined&&!validText(b.password,12,128))return fail("رمز تازه باید حداقل ۱۲ حرف باشد.");
+   if(b.displayName!==undefined&&!validText(b.displayName,2,100))return fail("نام نمایشی معتبر نیست.");
+   const sets=[],vals=[];
+   if(b.active!==undefined){sets.push("active=?");vals.push(b.active?1:0);}
+   if(b.displayName!==undefined){sets.push("display_name=?");vals.push(b.displayName.trim());}
+   if(b.password!==undefined){const salt=randomHex(16),hash=await passwordHash(b.password,salt);sets.push("password_hash=?","password_salt=?","password_iterations=?","must_change_password=1");vals.push(hash,salt,PBKDF2_ITERATIONS);}
+   if(!sets.length)return fail("هیچ تغییری فرستاده نشده است.");
+   sets.push("updated_at=?");vals.push(Date.now(),id,session.organization_id);
+   await db.prepare("UPDATE users SET "+sets.join(",")+" WHERE id=? AND organization_id=?").bind(...vals).run();
+   if(b.active===false||b.password!==undefined)await db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(Date.now(),id).run();
+   await audit(db,session.organization_id,session.user_id,"general_manager_updated","user",id,null,{active:b.active,passwordChanged:b.password!==undefined});
+   return json({ok:true});
+  }
+
   if(path==="/api/org/users"&&method==="GET"){
    if(!canManage)return fail("اجازه مشاهده حساب‌ها را ندارید.",403);
    const rows=await db.prepare("SELECT u.id,u.username,u.display_name,u.role,u.department_id,u.active,u.must_change_password,u.created_at,u.last_login_at,d.name AS department_name FROM users u LEFT JOIN departments d ON d.id=u.department_id WHERE u.organization_id=? AND u.role='department_manager' ORDER BY d.name,u.display_name").bind(session.organization_id).all();
