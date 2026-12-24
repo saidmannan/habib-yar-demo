@@ -78,7 +78,7 @@ export async function handlePatientApi(request, env, session, helpers) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
-  if (!path.startsWith("/api/org/patients") && !path.startsWith("/api/org/encounters/")) return null;
+  if (!path.startsWith("/api/org/patients") && !path.startsWith("/api/org/encounters/") && !path.startsWith("/api/org/tasks")) return null;
 
   const { db, json, fail, bodyJson, validText, randomHex, audit } = helpers;
   if (!env.PATIENT_DATA_ENCRYPTION_KEY) {
