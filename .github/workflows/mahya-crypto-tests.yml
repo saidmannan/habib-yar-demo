@@ -21,5 +21,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check JavaScript syntax
+        run: node --check worker.js && node --check organization.js && node --check mahya-crypto.js && node --check mahya-patient-api.js && node --check org-ui.js
       - name: Run encryption tests
         run: node --test tests/mahya-crypto.test.mjs
