@@ -15,6 +15,10 @@ The organization schema migrations have been applied to the dedicated test D1 da
 - Payloads are limited to 64 KiB per encrypted field.
 - The key is never stored in D1 or in source control.
 
+## Isolated preview Worker setup
+
+Create a separate Worker named `mahya-preview` in the Cloudflare dashboard before running the deployment workflow. This lets the deployment API token be scoped to that single existing Worker with the Workers Editor role, instead of granting broad Workers Admin permission merely to create it. Do not reuse the public `habib-yar-demo` Worker for this preview.
+
 ## Required Cloudflare secrets (isolated test Worker only)
 
 Before the one-time owner bootstrap, set a strong random Worker secret named `ORG_BOOTSTRAP_SECRET` on the isolated `mahya-preview` Worker. The bootstrap page is `/org-bootstrap`; it is hidden unless that secret exists. After the first owner account is created, keep the bootstrap secret private and do not share it.
