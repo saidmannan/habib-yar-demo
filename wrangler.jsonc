@@ -22,6 +22,9 @@
         "database_name": "habib-yar-org-test",
         "database_id": "efa70794-0a1a-49cb-b983-63ee47ea1470"
       }
-    ]
+    ],
+    "ai": {
+      "binding": "AI"
+    }
   }
 }
