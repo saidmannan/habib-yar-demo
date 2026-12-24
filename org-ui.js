@@ -150,6 +150,33 @@
     const makeField=(placeholder,type="text")=>{const el=document.createElement("input");el.placeholder=placeholder;el.type=type;el.style.cssText="min-width:0;width:100%;padding:10px;border:1px solid #dce8e4;border-radius:9px;font:inherit;font-size:12px";return el;};
     const makeButton=(label)=>{const el=document.createElement("button");el.type="button";el.textContent=label;el.style.cssText="border:0;border-radius:8px;padding:9px 12px;background:#0f766e;color:white;font:inherit;font-size:11px";return el;};
     const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";
+    const taskPanel=document.createElement("section");taskPanel.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const taskTitle=document.createElement("strong");taskTitle.textContent=code==="doctors"?"درخواست‌های بین‌بخشی":"درخواست‌های رسیده به این بخش";
+    const taskList=document.createElement("div");taskList.style.cssText="display:grid;gap:7px";taskPanel.append(taskTitle,taskList);
+    const loadTasks=async()=>{
+      if(code==="reception")return;
+      taskList.replaceChildren();
+      try{
+        const result=await api("/api/org/tasks");
+        if(!result.tasks.length){const empty=document.createElement("small");empty.textContent="درخواستی وجود ندارد.";taskList.append(empty);return;}
+        result.tasks.forEach(task=>{
+          const row=document.createElement("div");row.style.cssText="border:1px solid #e7eeea;border-radius:8px;padding:8px;display:grid;gap:5px";
+          const title=document.createElement("strong");title.textContent=(task.patientName||task.patientNumber)+" · "+task.encounterNumber;title.style.fontSize="11px";
+          const desc=document.createElement("p");desc.textContent=task.description;desc.style.cssText="font-size:11px;margin:0";
+          const meta=document.createElement("small");meta.textContent=task.type+" · "+task.priority+" · "+task.status;meta.style.color="#71877f";
+          row.append(title,desc,meta);
+          if(!["completed","rejected","cancelled"].includes(task.status)){
+            const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+            for(const [state,label] of [["accepted","پذیرش"],["in_progress","شروع کار"],["completed","تکمیل"]]){
+              const button=makeButton(label);button.addEventListener("click",async()=>{button.disabled=true;try{await api("/api/org/tasks/"+task.id+"/status",{method:"POST",body:JSON.stringify({status:state})});await loadTasks();}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});
+              actions.append(button);
+            }
+            row.append(actions);
+          }
+          taskList.append(row);
+        });
+      }catch(e){const error=document.createElement("small");error.textContent=e.message;taskList.append(error);}
+    };
     const refreshPatients=async()=>{
       list.replaceChildren();status.textContent="در حال دریافت پرونده‌ها…";
       try{
@@ -204,6 +231,15 @@
             form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/encounters/"+encounter.id+"/records",{method:"POST",body:JSON.stringify({type:type.value,payload:{text:content.value.trim()}})});content.value="";await loadRecords();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
             box.append(form);
           }
+          if(code==="doctors"){
+            const taskForm=document.createElement("form");taskForm.style.cssText="display:grid;gap:7px;border-top:1px solid #e7eeea;padding-top:8px";
+            const target=document.createElement("select");
+            for(const [value,labelText] of [["laboratory","لابراتوار"],["radiology","رادیولوژی"],["pharmacy","دواخانه"],["finance","مالی"]]){const option=document.createElement("option");option.value=value;option.textContent=labelText;target.append(option);}
+            const description=document.createElement("textarea");description.placeholder="شرح درخواست برای بخش مقصد";description.required=true;description.rows=2;description.style.cssText="width:100%;padding:8px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
+            const send=makeButton("ارسال درخواست بین‌بخشی");send.type="submit";taskForm.append(target,description,send);
+            taskForm.addEventListener("submit",async event=>{event.preventDefault();send.disabled=true;try{await api("/api/org/encounters/"+encounter.id+"/tasks",{method:"POST",body:JSON.stringify({targetDepartmentCode:target.value,description:description.value.trim(),priority:"normal"})});description.value="";status.textContent="درخواست به بخش مقصد فرستاده شد.";await loadTasks();}catch(e){status.textContent=e.message;}finally{send.disabled=false;}});
+            box.append(taskForm);
+          }
           box.append(records);panel.append(box);loadRecords();
         });
       }catch(e){status.textContent=e.message;}
@@ -223,8 +259,10 @@
       });
       panel.append(form);
     }
-    const refresh=makeButton("تازه‌سازی فهرست");refresh.addEventListener("click",refreshPatients);panel.append(refresh,list);
-    await refreshPatients();
+    const refresh=makeButton("تازه‌سازی فهرست");refresh.addEventListener("click",async()=>{await refreshPatients();await loadTasks();});
+    if(code!=="reception")panel.append(taskPanel);
+    panel.append(refresh,list);
+    await refreshPatients();await loadTasks();
   }
 
   function showModule(card){
