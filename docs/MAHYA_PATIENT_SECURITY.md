@@ -23,7 +23,7 @@ The current implementation supports one active key version. It intentionally ref
 
 ## Patient API routes
 
-All routes require an authenticated organization session and a configured encryption secret:
+All routes require an authenticated organization session. The owner/general-manager readiness endpoint `GET /api/org/security/health` reports whether the encryption secret is configured without revealing it. Patient-data routes require the secret and fail closed when it is absent:
 
 - `POST /api/org/patients`: register a patient; restricted to the reception department.
 - `GET /api/org/patients`: list only patients visible to the signed-in department or explicitly granted to that user.
@@ -47,6 +47,10 @@ Patient reads, record reads, writes, grants, and revocations write audit entries
 5. Implement key rotation, backup, restore, retention, deletion, and incident-response procedures.
 6. Perform an independent security review and verify production/test bindings are isolated.
 7. Obtain the hospital's written approval and data-handling requirements before any real patient data is entered.
+
+## Organization account administration
+
+The owner can create, disable, and reset general-manager accounts. The owner and general managers can create, disable, reset, and reassign department-manager accounts. Reassignment revokes existing sessions so the user must sign in again under the new department scope.
 
 ## Known limitations
 
