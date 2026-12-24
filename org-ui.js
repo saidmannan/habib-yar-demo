@@ -23,7 +23,22 @@
       '<button id="new-manager-submit" type="submit">ایجاد حساب مدیر بخش</button>'+
       '<p id="org-user-status" role="status" style="font-size:11px;margin:0"></p></form>'+
       '<div id="org-users-list" style="display:grid;gap:8px;margin-top:14px"></div>';
+    if(currentUser?.role==="owner"){
+      const general=document.createElement("section");general.style.cssText="margin-top:14px;padding-top:12px;border-top:1px solid #e2ece7;display:grid;gap:8px";
+      general.innerHTML='<h3 style="margin:0;font-size:13px">مدیریت مدیران عمومی</h3>'+
+        '<form id="org-create-general-manager" style="display:grid;gap:8px">'+
+        '<input id="new-general-name" maxlength="100" placeholder="نام مدیر عمومی" required>'+
+        '<input id="new-general-username" maxlength="50" placeholder="شناسه کاربری (انگلیسی)" required>'+
+        '<input id="new-general-password" type="password" minlength="12" maxlength="128" placeholder="رمز موقت؛ حداقل ۱۲ حرف" required>'+
+        '<button type="submit">ایجاد حساب مدیر عمومی</button></form>'+
+        '<div id="org-general-managers-list" style="display:grid;gap:7px"></div>';
+      panel.appendChild(general);
+    }
     orgView.appendChild(panel);$("org-create-user").addEventListener("submit",createManager);
+    if(currentUser?.role==="owner"){
+      $("org-create-general-manager").addEventListener("submit",createGeneralManager);
+      loadGeneralManagers();
+    }
   }
   async function loadDepartments(){
     const data=await api("/api/org/departments"),select=$("new-manager-department");if(!select)return;
@@ -51,6 +66,36 @@
       move.addEventListener("click",()=>updateUser(user.id,{departmentId:department.value}));
       actions.append(toggle,reset,department,move);row.append(info,actions);list.appendChild(row);
     });
+  }
+  async function loadGeneralManagers(){
+    const list=$("org-general-managers-list");if(!list)return;
+    try{
+      const data=await api("/api/org/general-managers");list.replaceChildren();
+      if(!data.users.length){list.textContent="هنوز مدیر عمومی ساخته نشده است.";return;}
+      data.users.forEach(user=>{
+        const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid #e2ece7;border-radius:9px;padding:9px";
+        const info=document.createElement("strong");info.textContent=user.display_name+" · @"+user.username+" · "+(user.active?"فعال":"غیرفعال");info.style.fontSize="11px";
+        const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px";
+        const toggle=document.createElement("button");toggle.type="button";toggle.textContent=user.active?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.background=user.active?"#9b4138":"#18785f";
+        toggle.addEventListener("click",async()=>{await updateGeneralManager(user.id,{active:!user.active});});
+        const reset=document.createElement("button");reset.type="button";reset.textContent="تغییر رمز";reset.style.background="#526b63";
+        reset.addEventListener("click",async()=>{const password=prompt("رمز تازه؛ حداقل ۱۲ حرف:");if(password)await updateGeneralManager(user.id,{password});});
+        actions.append(toggle,reset);row.append(info,actions);list.append(row);
+      });
+    }catch(e){list.textContent=e.message;}
+  }
+  async function updateGeneralManager(id,changes){
+    try{await api("/api/org/general-managers/"+id,{method:"PATCH",body:JSON.stringify(changes)});await loadGeneralManagers();}
+    catch(e){alert(e.message);}
+  }
+  async function createGeneralManager(event){
+    event.preventDefault();const form=$("org-create-general-manager"),button=form.querySelector("button");button.disabled=true;
+    try{
+      await api("/api/org/general-managers",{method:"POST",body:JSON.stringify({
+        displayName:$("new-general-name").value.trim(),username:$("new-general-username").value.trim(),password:$("new-general-password").value
+      })});
+      form.reset();await loadGeneralManagers();
+    }catch(e){alert(e.message);}finally{button.disabled=false;}
   }
   async function createManager(event){
     event.preventDefault();const status=$("org-user-status"),button=$("new-manager-submit");button.disabled=true;status.textContent="در حال ساخت حساب…";
