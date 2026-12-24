@@ -36,7 +36,7 @@ export async function handleOrganizationRequest(request,env){
  const url=new URL(request.url),path=url.pathname,method=request.method;
  if(!path.startsWith("/api/org/"))return null;
  if(!env.ORG_DB)return fail("پایگاه داده سازمانی (ORG_DB) هنوز وصل نشده است.",503);
- if(method==="POST"&&!sameOrigin(request))return fail("درخواست از مبدأ نامعتبر رد شد.",403);
+ if(["POST","PATCH","PUT","DELETE"].includes(method)&&!sameOrigin(request))return fail("درخواست از مبدأ نامعتبر رد شد.",403);
  const db=env.ORG_DB;
  try{
   if(path==="/api/org/bootstrap"&&method==="POST"){
