@@ -192,7 +192,7 @@ export async function handlePatientApi(request, env, session, helpers) {
     const encounters = [];
     for (const row of encounterRows.results || []) {
       let chiefComplaint = null;
-      if (row.chief_complaint_ciphertext) {
+      if (row.chief_complaint_ciphertext && (granted || row.assigned_department_id === session.department_id)) {
         chiefComplaint = await decryptPatientPayload(
           row.chief_complaint_ciphertext, env,
           encryptionContext(session, row.id, "encounter_chief_complaint")
