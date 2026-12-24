@@ -59,6 +59,17 @@ async function readClinicalRecord(row, env, session) {
   );
 }
 
+async function appendTimeline(db, session, env, randomHex, patientId, encounterId, eventType, departmentId, payload = null) {
+  const eventId = randomHex(16), createdAt = now();
+  const encryptedPayload = payload
+    ? await encryptPatientPayload(payload, env, encryptionContext(session, eventId, "timeline:" + eventType))
+    : null;
+  await db.prepare(
+    "INSERT INTO patient_timeline_events (id,organization_id,patient_id,encounter_id,event_type,department_id,actor_user_id,encrypted_payload,encryption_key_version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
+  ).bind(eventId, session.organization_id, patientId, encounterId, eventType, departmentId, session.user_id,
+    encryptedPayload, encryptedPayload ? Number(env.PATIENT_DATA_KEY_VERSION || 1) : null, createdAt).run();
+}
+
 export async function handlePatientApi(request, env, session, helpers) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -73,6 +84,19 @@ export async function handlePatientApi(request, env, session, helpers) {
   const code = await departmentCode(db, session);
   if (session.role === "department_manager" && !CLINICAL_DEPARTMENTS.has(code)) {
     return fail("این بخش اجازه دسترسی به پرونده‌های مریضان را ندارد.", 403);
+  }
+
+  const revokeMatch = path.match(/^\/api\/org\/patients\/([a-f0-9]{32})\/grants\/([a-f0-9]{32})$/i);
+  if (revokeMatch && method === "DELETE") {
+    if (session.role !== "owner") return fail("فقط مالک سازمان می‌تواند دسترسی استثنایی را لغو کند.", 403);
+    const [, patientId, grantId] = revokeMatch;
+    const result = await db.prepare(
+      "UPDATE patient_access_grants SET revoked_at=? WHERE id=? AND patient_id=? AND organization_id=? AND revoked_at IS NULL"
+    ).bind(now(), grantId, patientId, session.organization_id).run();
+    if (!result.meta?.changes) return fail("دسترسی فعال پیدا نشد.", 404);
+    await audit(db, session.organization_id, session.user_id, "patient_access_revoked", "patient", patientId, null, { grantId });
+    await appendTimeline(db, session, env, randomHex, patientId, null, "access_revoked", null, { grantId });
+    return json({ ok: true });
   }
 
   const grantMatch = path.match(/^\/api\/org\/patients\/([a-f0-9]{32})\/grants$/i);
@@ -98,6 +122,8 @@ export async function handlePatientApi(request, env, session, helpers) {
       "INSERT INTO patient_access_grants (id,organization_id,patient_id,user_id,granted_by,reason,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?)"
     ).bind(grantId, session.organization_id, patientId, body.userId, session.user_id, body.reason.trim(), expiresAt, createdAt).run();
     await audit(db, session.organization_id, session.user_id, "patient_access_granted", "patient", patientId, null,
+      { targetUserId: body.userId, durationMinutes: minutes, reason: body.reason.trim() });
+    await appendTimeline(db, session, env, randomHex, patientId, null, "access_granted", null,
       { targetUserId: body.userId, durationMinutes: minutes, reason: body.reason.trim() });
     return json({ ok: true, grantId, expiresAt }, 201);
   }
@@ -128,6 +154,7 @@ export async function handlePatientApi(request, env, session, helpers) {
       "INSERT INTO patients (id,organization_id,patient_number,identity_ciphertext,encryption_key_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'active',?,?,?)"
     ).bind(id, session.organization_id, patientNumber, encrypted, Number(env.PATIENT_DATA_KEY_VERSION || 1), session.user_id, createdAt, createdAt).run();
     await audit(db, session.organization_id, session.user_id, "patient_registered", "patient", id, session.department_id, { patientNumber });
+    await appendTimeline(db, session, env, randomHex, id, null, "patient_registered", session.department_id);
     return json({ ok: true, id, patientNumber }, 201);
   }
 
@@ -207,6 +234,7 @@ export async function handlePatientApi(request, env, session, helpers) {
       "INSERT INTO patient_encounters (id,organization_id,patient_id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,created_by,assigned_department_id,attending_user_id) VALUES (?,?,?,?,?,'open',?,?,?,?,?,?)"
     ).bind(id, session.organization_id, patientId, encounterNumber, type, encryptedComplaint, Number(env.PATIENT_DATA_KEY_VERSION || 1), createdAt, session.user_id, targetDepartmentId, targetDepartmentId === session.department_id && code === "doctors" ? session.user_id : null).run();
     await audit(db, session.organization_id, session.user_id, "patient_encounter_created", "encounter", id, targetDepartmentId, { patientId, type });
+    await appendTimeline(db, session, env, randomHex, patientId, id, "encounter_created", targetDepartmentId, { type });
     return json({ ok: true, id, encounterNumber }, 201);
   }
 
@@ -247,6 +275,7 @@ export async function handlePatientApi(request, env, session, helpers) {
       "INSERT INTO clinical_records (id,organization_id,encounter_id,department_id,record_type,payload_ciphertext,encryption_key_version,author_user_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?, 'draft',?,?)"
     ).bind(recordId, session.organization_id, encounterId, session.department_id, body.type, encrypted, Number(env.PATIENT_DATA_KEY_VERSION || 1), session.user_id, createdAt, createdAt).run();
     await audit(db, session.organization_id, session.user_id, "clinical_record_created", "clinical_record", recordId, session.department_id, { encounterId, type: body.type });
+    await appendTimeline(db, session, env, randomHex, encounter.patient_id, encounterId, "clinical_record_created", session.department_id, { recordType: body.type });
     return json({ ok: true, id: recordId }, 201);
   }
 
