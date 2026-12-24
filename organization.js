@@ -78,6 +78,17 @@ export async function handleOrganizationRequest(request,env){
    return json({ok:true},200,{"set-cookie":cookieHeader("",0)});
   }
   const session=await getSession(request,env);if(!session)return fail("برای این کار باید وارد پنل سازمانی شوید.",401);
+  if(path==="/api/org/change-password"&&method==="POST"){
+   const b=await bodyJson(request);
+   if(!validText(b.currentPassword,1,128)||!validText(b.newPassword,12,128))return fail("رمز فعلی را وارد کنید و رمز تازه حداقل ۱۲ حرف داشته باشد.");
+   const current=await db.prepare("SELECT password_hash,password_salt,password_iterations FROM users WHERE id=? AND organization_id=? AND active=1").bind(session.user_id,session.organization_id).first();
+   if(!current||!safeEqual(await passwordHash(b.currentPassword,current.password_salt,current.password_iterations),current.password_hash))return fail("رمز فعلی درست نیست.",401);
+   const salt=randomHex(16),hash=await passwordHash(b.newPassword,salt),now=Date.now();
+   await db.prepare("UPDATE users SET password_hash=?,password_salt=?,password_iterations=?,must_change_password=0,updated_at=? WHERE id=?").bind(hash,salt,PBKDF2_ITERATIONS,now,session.user_id).run();
+   await db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(now,session.user_id).run();
+   await audit(db,session.organization_id,session.user_id,"password_changed","user",session.user_id);
+   return json({ok:true,message:"رمز تغییر کرد؛ لطفاً دوباره وارد شوید."},200,{"set-cookie":cookieHeader("",0)});
+  }
   const canManage=session.role==="owner"||session.role==="general_manager";
   if(path==="/api/org/departments"&&method==="GET"){
    const rows=await db.prepare("SELECT id,code,name FROM departments WHERE organization_id=? AND active=1 ORDER BY name").bind(session.organization_id).all();
