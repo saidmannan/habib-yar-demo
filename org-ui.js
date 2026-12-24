@@ -96,6 +96,55 @@
     if(user.role==="owner"||user.role==="general_manager"){addPanel();loadDepartments().then(loadUsers).catch(e=>{$("org-user-status").textContent=e.message;});}
     else{const p=$("org-user-admin");if(p)p.remove();}
   }
+
+  async function openInventory(){
+    const detail=$("module-detail");if(!detail)return;
+    detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent="گدام و تدارکات — مدیریت موجودی";
+    const intro=document.createElement("p");intro.textContent="ثبت اجناس، مشاهده موجودی، ثبت ورود و خروج و هشدار کمبود موجودی.";
+    const panel=document.createElement("div");panel.style.cssText="display:grid;gap:12px;margin-top:12px";
+    const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px";
+    const field=(placeholder,type="text",required=true)=>{const input=document.createElement("input");input.placeholder=placeholder;input.type=type;input.required=required;input.style.cssText="min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:9px;font:inherit;font-size:12px";return input;};
+    const name=field("نام جنس (مثلاً کاغذ A4)"),sku=field("کود جنس (اختیاری)", "text",false),unit=field("واحد (عدد، بسته، کارتن)"),qty=field("موجودی ابتدایی","number"),min=field("حداقل موجودی","number");
+    qty.min="0";qty.step="0.01";qty.value="0";min.min="0";min.step="0.01";min.value="0";
+    const submit=document.createElement("button");submit.type="submit";submit.textContent="ثبت جنس";submit.style.cssText="grid-column:1/-1;background:#0f766e;color:white;border:0;border-radius:9px;padding:11px;font:inherit";
+    const status=document.createElement("p");status.style.cssText="grid-column:1/-1;font-size:11px;margin:0";
+    form.append(name,sku,unit,qty,min,submit,status);
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";
+    const historyTitle=document.createElement("strong");historyTitle.textContent="آخرین ورود و خروج اجناس";
+    const history=document.createElement("div");history.style.cssText="display:grid;gap:6px";
+    panel.append(form,list,historyTitle,history);detail.append(title,intro,panel);
+    const refreshInventory=async()=>{
+      try{
+        const data=await api("/api/org/inventory");list.replaceChildren();history.replaceChildren();
+        if(!data.items.length){const empty=document.createElement("p");empty.textContent="هنوز جنسی ثبت نشده است.";list.append(empty);}
+        data.items.forEach(item=>{
+          const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:10px;padding:10px;display:grid;gap:7px";
+          const head=document.createElement("div");head.style.cssText="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap";
+          const label=document.createElement("strong");label.textContent=item.name+(item.sku?" · "+item.sku:"");
+          const amount=document.createElement("span");amount.textContent="موجودی: "+item.quantity+" "+item.unit;head.append(label,amount);
+          const low=document.createElement("small");low.textContent=Number(item.quantity)<=Number(item.min_quantity)?"هشدار: موجودی به حداقل رسیده است.":"حداقل موجودی: "+item.min_quantity+" "+item.unit;low.style.color=Number(item.quantity)<=Number(item.min_quantity)?"#b45309":"#71877f";
+          const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+          for(const [type,labelText] of [["in","ثبت ورود"],["out","ثبت خروج"]]){
+            const btn=document.createElement("button");btn.type="button";btn.textContent=labelText;btn.style.cssText="border:0;border-radius:8px;padding:7px 10px;background:"+(type==="in"?"#18785f":"#9b4138")+";color:white;font:inherit;font-size:11px";
+            btn.addEventListener("click",async()=>{const raw=prompt("مقدار "+(type==="in"?"ورود":"خروج")+" به "+item.unit+" را وارد کنید:");if(raw===null)return;const value=Number(raw);if(!Number.isFinite(value)||value<=0){alert("مقدار باید بیشتر از صفر باشد.");return;}const note=prompt("یادداشت (اختیاری):")||"";try{await api("/api/org/inventory/movements",{method:"POST",body:JSON.stringify({itemId:item.id,type,quantity:value,note})});await refreshInventory();}catch(e){alert(e.message);}});
+            actions.append(btn);
+          }
+          row.append(head,low,actions);list.append(row);
+        });
+        data.movements.forEach(m=>{const line=document.createElement("p");line.style.cssText="font-size:11px;padding:7px;border-bottom:1px solid #edf2f0;margin:0";line.textContent=(m.movement_type==="in"?"ورود":m.movement_type==="out"?"خروج":"موجودی ابتدایی")+" — "+m.item_name+" — "+m.quantity+" — "+(m.note||"بدون یادداشت");history.append(line);});
+        if(!data.movements.length){const empty=document.createElement("p");empty.textContent="هنوز گردش اجناس ثبت نشده است.";history.append(empty);}
+      }catch(e){status.textContent=e.message;}
+    };
+    form.addEventListener("submit",async event=>{event.preventDefault();submit.disabled=true;status.textContent="در حال ثبت…";try{await api("/api/org/inventory",{method:"POST",body:JSON.stringify({name:name.value,sku:sku.value,unit:unit.value,quantity:qty.value,minQuantity:min.value})});form.reset();qty.value="0";min.value="0";status.textContent="جنس با موفقیت ثبت شد.";await refreshInventory();}catch(e){status.textContent=e.message;}finally{submit.disabled=false;}});
+    await refreshInventory();
+  }
+  function showModule(card){
+    const detail=$("module-detail");if(!detail)return;
+    if((card.dataset.module||"").includes("گدام")){openInventory();return;}
+    detail.replaceChildren();const heading=document.createElement("strong"),paragraph=document.createElement("p");heading.textContent=card.dataset.module||"بخش انتخاب‌شده";paragraph.textContent=card.dataset.detail||"برای این بخش توضیحات بیشتری ثبت نشده است.";detail.append(heading,paragraph);
+  }
+
   async function refresh(){
     try{const data=await api("/api/org/session");if(!data.authenticated)return false;currentUser=data.user;orgView.hidden=false;$("public-view").hidden=true;loginPanel.hidden=true;applyRole(currentUser);return true;}
     catch(_){return false;}
@@ -116,6 +165,7 @@
       }else loginMessage.textContent=e.message;
     }finally{loginButton.disabled=false;}
   },true);
+  document.addEventListener("click",event=>{const card=event.target.closest("#organization-view .org-module");if(!card)return;orgView.querySelectorAll(".org-module").forEach(item=>item.classList.toggle("selected",item===card));showModule(card);});
   const logout=$("org-logout");
   if(logout)logout.addEventListener("click",async event=>{
     event.preventDefault();event.stopImmediatePropagation();
