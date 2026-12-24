@@ -178,7 +178,9 @@
       }catch(e){const error=document.createElement("small");error.textContent=e.message;taskList.append(error);}
     };
     const refreshPatients=async()=>{
-      list.replaceChildren();status.textContent="در حال دریافت پرونده‌ها…";
+      list.replaceChildren();
+      if(code==="finance"){status.textContent="این بخش فقط درخواست‌های مالی را می‌بیند و به پرونده بالینی دسترسی ندارد.";return;}
+      status.textContent="در حال دریافت پرونده‌ها…";
       try{
         const data=await api("/api/org/patients");
         if(!data.patients.length){status.textContent="هنوز پرونده‌ای برای این بخش ثبت نشده است.";return;}
@@ -269,7 +271,7 @@
     const detail=$("module-detail");if(!detail)return;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
-    if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){openPatientWorkspace(code);return;}
+    if(["reception","doctors","nursing","laboratory","radiology","pharmacy","finance"].includes(code)){openPatientWorkspace(code);return;}
     detail.replaceChildren();const heading=document.createElement("strong"),paragraph=document.createElement("p");heading.textContent=card.dataset.module||"بخش انتخاب‌شده";paragraph.textContent=card.dataset.detail||"برای این بخش توضیحات بیشتری ثبت نشده است.";detail.append(heading,paragraph);
   }
 
