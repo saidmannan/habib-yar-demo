@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS workflow_tasks (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   completed_at INTEGER,
+  UNIQUE (id, organization_id),
   FOREIGN KEY (encounter_id, organization_id)
     REFERENCES patient_encounters(id, organization_id),
   FOREIGN KEY (source_department_id, organization_id)
