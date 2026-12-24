@@ -1,0 +1,96 @@
+(() => {
+  const $ = id => document.getElementById(id);
+  const form = $("org-login-form"), loginPanel=$("organization-login"), orgView=$("organization-view");
+  const loginMessage=$("org-login-message"), loginButton=$("org-login-submit");
+  let currentUser=null;
+  const departmentNames={finance:"مالی و حسابداری",information:"معلومات",pharmacy:"دواخانه",logistics:"گدام و تدارکات",hr:"منابع بشری و کارمندان",laboratory:"لابراتوار",radiology:"رادیولوژی و تصویربرداری",reception:"پذیرش و ثبت مراجعین",nursing:"پرستاری و مراقبت",wards:"بسترها و اتاق‌های مریضان",doctors:"داکتران و نوبت‌دهی",equipment:"تجهیزات و تأسیسات",general_services:"خدمات عمومی و تنظیف",public_relations:"خدمات و روابط عمومی"};
+  async function api(path,options={}){
+    const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options,headers:{"content-type":"application/json",...(options.headers||{})}});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw Object.assign(new Error(data.error||"درخواست انجام نشد."),{status:response.status});
+    return data;
+  }
+  function addPanel(){
+    if($("org-user-admin"))return;
+    const panel=document.createElement("section");panel.id="org-user-admin";panel.className="org-notice";
+    panel.style.cssText="margin-top:16px;background:#fff;border:1px solid #dce9e2;border-radius:14px;padding:15px;color:#193d36";
+    panel.innerHTML='<h3 style="margin:0 0 12px;font-size:14px">مدیریت حساب مدیران بخش‌ها</h3>'+
+      '<form id="org-create-user" style="display:grid;gap:8px;max-width:620px">'+
+      '<input id="new-manager-name" maxlength="100" placeholder="نام مدیر بخش" required>'+
+      '<input id="new-manager-username" maxlength="50" placeholder="شناسه کاربری (انگلیسی)" required>'+
+      '<select id="new-manager-department" required><option value="">انتخاب بخش</option></select>'+
+      '<input id="new-manager-password" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="رمز موقت؛ حداقل ۱۲ حرف" required>'+
+      '<button id="new-manager-submit" type="submit">ایجاد حساب مدیر بخش</button>'+
+      '<p id="org-user-status" role="status" style="font-size:11px;margin:0"></p></form>'+
+      '<div id="org-users-list" style="display:grid;gap:8px;margin-top:14px"></div>';
+    orgView.appendChild(panel);$("org-create-user").addEventListener("submit",createManager);
+  }
+  async function loadDepartments(){
+    const data=await api("/api/org/departments"),select=$("new-manager-department");if(!select)return;
+    select.innerHTML='<option value="">انتخاب بخش</option>';
+    data.departments.forEach(d=>{const o=document.createElement("option");o.value=d.id;o.textContent=d.name;select.appendChild(o);});
+  }
+  async function loadUsers(){
+    const data=await api("/api/org/users"),list=$("org-users-list");if(!list)return;list.replaceChildren();
+    if(!data.users.length){list.textContent="هنوز حساب مدیر بخشی ساخته نشده است.";return;}
+    data.users.forEach(user=>{
+      const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:10px;padding:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px";
+      const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("p");
+      title.style.fontSize="12px";title.textContent=user.display_name+" — "+user.department_name;
+      meta.style.cssText="font-size:10px;color:#71877f;margin:4px 0 0";meta.textContent="@"+user.username+" · "+(user.active?"فعال":"غیرفعال");
+      info.append(title,meta);
+      const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+      const toggle=document.createElement("button");toggle.type="button";toggle.textContent=user.active?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.background=user.active?"#9b4138":"#18785f";
+      toggle.addEventListener("click",()=>updateUser(user.id,{active:!user.active}));
+      const reset=document.createElement("button");reset.type="button";reset.textContent="تغییر رمز";reset.style.background="#526b63";
+      reset.addEventListener("click",()=>{const p=prompt("رمز تازه را وارد کنید (حداقل ۱۲ حرف):");if(p)updateUser(user.id,{password:p});});
+      actions.append(toggle,reset);row.append(info,actions);list.appendChild(row);
+    });
+  }
+  async function createManager(event){
+    event.preventDefault();const status=$("org-user-status"),button=$("new-manager-submit");button.disabled=true;status.textContent="در حال ساخت حساب…";
+    try{
+      await api("/api/org/users",{method:"POST",body:JSON.stringify({displayName:$("new-manager-name").value.trim(),username:$("new-manager-username").value.trim(),departmentId:$("new-manager-department").value,password:$("new-manager-password").value})});
+      $("org-create-user").reset();status.textContent="حساب مدیر بخش ساخته شد.";await loadUsers();
+    }catch(e){status.textContent=e.message;}finally{button.disabled=false;}
+  }
+  async function updateUser(id,changes){try{await api("/api/org/users/"+id,{method:"PATCH",body:JSON.stringify(changes)});await loadUsers();}catch(e){alert(e.message);}}
+  function applyRole(user){
+    const labels={owner:"مالک",general_manager:"مدیر عمومی",department_manager:"مدیر بخش"};
+    const heading=orgView.querySelector(".org-heading h2");if(heading)heading.textContent="خوش آمدید، "+user.displayName+" ("+labels[user.role]+")";
+    const notice=orgView.querySelector(".org-notice");if(notice)notice.textContent=user.role==="department_manager"?"دسترسی شما به بخش تعیین‌شده محدود است.":"از بخش‌های زیر برای مشاهده ساختار سازمانی استفاده کنید.";
+    const code=(user.departmentId||"").split(":").pop();
+    const map={finance:["مالی"],information:["معلومات"],pharmacy:["دواخانه"],logistics:["گدام"],hr:["منابع بشری"],laboratory:["لابراتوار"],radiology:["رادیولوژی"],reception:["پذیرش"],nursing:["پرستاری"],wards:["بسترها"],doctors:["داکتران"],equipment:["تجهیزات"],general_services:["خدمات عمومی"],public_relations:["خدمات و روابط عمومی"]};
+    orgView.querySelectorAll(".org-module").forEach(card=>{card.hidden=user.role==="department_manager"&&!(map[code]||[]).some(k=>(card.dataset.module||"").includes(k));});
+    const detail=$("module-detail");if(detail&&user.role==="department_manager"){detail.querySelector("strong").textContent="بخش اختصاصی شما";detail.querySelector("p").textContent=departmentNames[code]||"بخش تعیین‌شده";}
+    if(user.role==="owner"||user.role==="general_manager"){addPanel();loadDepartments().then(loadUsers).catch(e=>{$("org-user-status").textContent=e.message;});}
+    else{const p=$("org-user-admin");if(p)p.remove();}
+  }
+  async function refresh(){
+    try{const data=await api("/api/org/session");if(!data.authenticated)return false;currentUser=data.user;orgView.hidden=false;$("public-view").hidden=true;loginPanel.hidden=true;applyRole(currentUser);return true;}
+    catch(_){return false;}
+  }
+  if(form)form.addEventListener("submit",async event=>{
+    event.preventDefault();event.stopImmediatePropagation();loginMessage.textContent="در حال بررسی اطلاعات ورود…";loginButton.disabled=true;
+    try{await api("/api/org/login",{method:"POST",body:JSON.stringify({username:$("org-user").value.trim(),password:$("org-pass").value})});$("org-user").value="";$("org-pass").value="";await refresh();}
+    catch(e){
+      if(e.status===503){
+        try{
+          const response=await fetch("/api/management/login",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({username:$("org-user").value.trim(),password:$("org-pass").value})});
+          const data=await response.json();if(!response.ok)throw new Error(data.error||"ورود انجام نشد.");
+          const old=await fetch("/api/management/session",{credentials:"same-origin",cache:"no-store"});const state=await old.json();if(!state.authenticated)throw new Error("نشست ایجاد نشد.");
+          loginPanel.hidden=true;orgView.hidden=false;$("public-view").hidden=true;
+          const h=orgView.querySelector(".org-heading h2");if(h)h.textContent="بخش سازمانی — نسخه نمایشی";
+          const n=orgView.querySelector(".org-notice");if(n)n.textContent="این ورود قدیمی صرفاً نمایشی است؛ برای حساب‌های مستقل، پایگاه داده سازمانی باید تنظیم شود.";
+        }catch(oldError){loginMessage.textContent=oldError.message;}
+      }else loginMessage.textContent=e.message;
+    }finally{loginButton.disabled=false;}
+  },true);
+  const logout=$("org-logout");
+  if(logout)logout.addEventListener("click",async event=>{
+    event.preventDefault();event.stopImmediatePropagation();
+    try{if(currentUser)await api("/api/org/logout",{method:"POST",body:"{}"});else await fetch("/api/management/logout",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});}catch(_){}
+    currentUser=null;orgView.hidden=true;$("public-view").hidden=false;
+  },true);
+  refresh().then(ok=>{if(!ok)fetch("/api/management/session",{credentials:"same-origin",cache:"no-store"}).then(r=>r.json()).then(s=>{if(s.authenticated){orgView.hidden=false;$("public-view").hidden=true;}}).catch(()=>{});});
+})();
