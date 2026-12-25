@@ -194,8 +194,8 @@ export async function handleOrganizationRequest(request,env){
     if(!conversation)return fail("گفتگو پیدا نشد یا به حساب شما تعلق ندارد.",404);
    }else{
     conversationId=randomHex(16);const now=Date.now();
-    await db.prepare("INSERT INTO org_chat_conversations (id,organization_id,user_id,title,memory_summary_ciphertext,summary_message_count,created_at,updated_at) VALUES (?,?,?,'گفتگوی تازه',NULL,0,?,?)").bind(conversationId,session.organization_id,session.user_id,now,now).run();
-    conversation={id:conversationId,title:"گفتگوی تازه",memory_summary_ciphertext:null,summary_message_count:0};
+    await db.prepare("INSERT INTO org_chat_conversations (id,organization_id,user_id,title,memory_summary_ciphertext,summary_message_count,created_at,updated_at) VALUES (?,?,?,'گفتگوی تازه','',0,?,?)").bind(conversationId,session.organization_id,session.user_id,now,now).run();
+    conversation={id:conversationId,title:"گفتگوی تازه",memory_summary_ciphertext:"",summary_message_count:0};
    }
    if(!env.PATIENT_DATA_ENCRYPTION_KEY)return fail("کلید رمزگذاری حافظه گفتگو تنظیم نشده است.",503);
    if(!env.AI)return fail("موتور هوش مصنوعی هنوز فعال نیست.",503);
