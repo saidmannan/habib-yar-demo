@@ -148,3 +148,30 @@ test("invoice payments are capped atomically and ledger/status updates depend on
   assert.match(payment, /if\(!batch\[0\]\?\.meta\?\.changes\)return fail\([^;]+,409\);/);
   assert.match(payment, /WHERE id=\? AND organization_id=\?/);
 });
+
+test("financial, stock, and appointment mutations commit their audit records atomically", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const paymentStart = organization.indexOf("const invoicePayment=path.match(");
+  const paymentEnd = organization.indexOf('return fail("مسیر مالی پیدا نشد."', paymentStart);
+  const payment = organization.slice(paymentStart, paymentEnd);
+  assert.match(payment, /INSERT INTO audit_logs[\s\S]*?finance_invoice_payment_received[\s\S]*?WHERE EXISTS \(SELECT 1 FROM finance_payments/);
+  assert.doesNotMatch(payment, /await audit\(db,session\.organization_id,session\.user_id,"finance_invoice_payment_received"/);
+
+  const pharmacyStart = organization.indexOf('if(path.startsWith("/api/org/pharmacy/"))');
+  const pharmacyEnd = organization.indexOf('if(path.startsWith("/api/org/appointments"))', pharmacyStart);
+  const pharmacy = organization.slice(pharmacyStart, pharmacyEnd);
+  assert.match(pharmacy, /INSERT INTO pharmacy_movements[\s\S]*?db\.prepare\("INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM pharmacy_movements/);
+  assert.doesNotMatch(pharmacy, /await audit\(db,session\.organization_id,session\.user_id,"pharmacy_stock_/);
+
+  const inventoryStart = organization.indexOf('if(path==="/api/org/inventory/movements"&&method==="POST")');
+  const inventoryEnd = organization.indexOf("return fail(\"مسیر درخواستی سازمانی پیدا نشد.\"", inventoryStart);
+  const inventory = organization.slice(inventoryStart, inventoryEnd);
+  assert.match(inventory, /INSERT INTO inventory_movements[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM inventory_movements/);
+  assert.doesNotMatch(inventory, /await audit\(db,session\.organization_id,session\.user_id,b\.type/);
+
+  const appointmentStart = organization.indexOf('if(path.startsWith("/api/org/appointments"))');
+  const appointmentEnd = organization.indexOf('if(path.startsWith("/api/org/wards/")', appointmentStart);
+  const appointments = organization.slice(appointmentStart, appointmentEnd);
+  assert.match(appointments, /db\.batch\(\[[\s\S]*?INSERT INTO doctor_appointments[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM doctor_appointments/);
+  assert.doesNotMatch(appointments, /await audit\(db,session\.organization_id,session\.user_id,"appointment_created"/);
+});
