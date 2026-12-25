@@ -133,6 +133,11 @@ test("management overview API and dashboard use the same organization-scoped sum
   assert.ok(apiBlock.includes('finance:finance.results||[]'));
   assert.ok(ui.includes('data.finance.forEach'));
   assert.ok(ui.includes('api("/api/org/security/health")'));
+  assert.match(apiBlock, /const count=async\(sql,\.\.\.values\)=>\{const row=await db\.prepare\(sql\)\.bind\(\.\.\.values\)\.first\(\);return Number\(row\?\.total\|\|0\);\}/);
+  assert.match(apiBlock, /catch\(_\)\{\s*return fail\("گزارش مدیریتی کامل نیست[\s\S]*?,503\);\s*\}/);
+  assert.doesNotMatch(apiBlock, /\.all\(\)\.catch\(\(\)=>\(\{results:\[\]\}\)\)/);
+  const auditBlock = organization.slice(organization.indexOf('if(path==="\/api\/org\/audit-logs"'), organization.indexOf('if(path==="\/api\/org\/reports\/overview"'));
+  assert.match(auditBlock, /Number\.parseInt\(url\.searchParams\.get\("limit"\)\|\|"100",10\)/);
 });
 
 test("invoice payments are capped atomically and ledger/status updates depend on a successful payment", () => {
