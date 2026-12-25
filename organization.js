@@ -563,8 +563,12 @@ export async function handleOrganizationRequest(request,env){
     if(session.role!=="department_manager"||!managerAllowed)return fail("فقط پذیرش یا مدیر داکتران می‌تواند نوبت ثبت کند.",403);
     const b=await bodyJson(request),patientNumber=String(b.patientNumber||"").trim(),doctorName=String(b.doctorName||"").trim(),scheduledAt=Date.parse(b.scheduledAt);
     if(!validText(patientNumber,2,40)||!validText(doctorName,2,120)||!Number.isFinite(scheduledAt)||scheduledAt<Date.now()-60000)return fail("شماره پرونده، نام داکتر و زمان آینده را درست وارد کنید.");
-    const scheduledDoctor=await db.prepare("SELECT id FROM doctor_schedules WHERE organization_id=? AND doctor_name=? AND active=1 LIMIT 1").bind(session.organization_id,doctorName).first();
-    if(!scheduledDoctor)return fail("این داکتر در برنامه فعال داکتران ثبت نشده است.",409);
+    const localParts=new Intl.DateTimeFormat("en-US",{timeZone:env.ORG_TIME_ZONE||"Asia/Kabul",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(scheduledAt));
+    const localPart=key=>localParts.find(part=>part.type===key)?.value||"";
+    const weekday={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6}[localPart("weekday")];
+    const localTime=localPart("hour")+":"+localPart("minute");
+    const scheduledDoctor=await db.prepare("SELECT id FROM doctor_schedules WHERE organization_id=? AND doctor_name=? AND active=1 AND weekday=? AND start_time<=? AND end_time>? LIMIT 1").bind(session.organization_id,doctorName,weekday,localTime,localTime).first();
+    if(!scheduledDoctor)return fail("این داکتر در روز و ساعت انتخاب‌شده برنامه فعال ندارد.",409);
     const conflict=await db.prepare("SELECT id FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed') LIMIT 1").bind(session.organization_id,doctorName,scheduledAt).first();
     if(conflict)return fail("برای این داکتر در همین زمان نوبت دیگری ثبت شده است.",409);
     const patient=await db.prepare("SELECT id FROM patients WHERE organization_id=? AND patient_number=?").bind(session.organization_id,patientNumber).first();
@@ -572,7 +576,8 @@ export async function handleOrganizationRequest(request,env){
     const allowed=await db.prepare("SELECT id FROM patients p WHERE p.id=? AND p.organization_id=? AND ((?='reception' AND p.created_by=?) OR EXISTS(SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS(SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?))").bind(patient.id,session.organization_id,session.department_id===receptionId?"reception":"",session.user_id,session.department_id,session.user_id,Date.now()).first();
     if(!allowed)return fail("به این پرونده برای نوبت‌دهی دسترسی ندارید.",403);
     const id=randomHex(16),now=Date.now();
-    await db.prepare("INSERT INTO doctor_appointments (id,organization_id,patient_id,doctor_name,scheduled_at,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'pending',?,?,?)").bind(id,session.organization_id,patient.id,doctorName,scheduledAt,session.user_id,now,now).run();
+    const inserted=await db.prepare("INSERT INTO doctor_appointments (id,organization_id,patient_id,doctor_name,scheduled_at,status,created_by,created_at,updated_at) SELECT ?,?,?,?,?, 'pending',?,?,? WHERE NOT EXISTS (SELECT 1 FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed'))").bind(id,session.organization_id,patient.id,doctorName,scheduledAt,session.user_id,now,now,session.organization_id,doctorName,scheduledAt).run();
+    if(!inserted.meta?.changes)return fail("این زمان برای داکتر قبلاً رزرو شده است؛ زمان دیگری انتخاب کنید.",409);
     await audit(db,session.organization_id,session.user_id,"appointment_created","appointment",id,session.department_id,{scheduledAt});
     return json({ok:true,id},201);
    }
