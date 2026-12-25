@@ -31,6 +31,34 @@ function validText(v,min,max){return typeof v==="string"&&v.trim().length>=min&&
 async function audit(db,org,actor,action,targetType=null,targetId=null,dept=null,details=null){
  await db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(org,actor,action,targetType,targetId,dept,details?JSON.stringify(details):null,Date.now()).run();
 }
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_BLOCK_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 5;
+async function loginRateKeys(request, orgId, username) {
+ const ip = request.headers.get("cf-connecting-ip") || "unknown";
+ const normalized = String(username || "").trim().toLowerCase();
+ return [
+   "ip:" + await sha256(orgId + ":" + ip),
+   "user:" + await sha256(orgId + ":" + normalized)
+ ];
+}
+async function ensureLoginRateTable(db) {
+ await db.prepare("CREATE TABLE IF NOT EXISTS login_rate_limits (key_hash TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, blocked_until INTEGER NOT NULL DEFAULT 0)").run();
+}
+async function isLoginBlocked(db, keys, now) {
+ const rows = await db.prepare("SELECT MAX(blocked_until) AS blocked_until FROM login_rate_limits WHERE key_hash IN (?,?)")
+   .bind(keys[0], keys[1]).first();
+ return Number(rows?.blocked_until || 0) > now;
+}
+async function recordLoginFailure(db, keys, now) {
+ for (const key of keys) {
+   await db.prepare("INSERT INTO login_rate_limits (key_hash,window_started_at,attempts,blocked_until) VALUES (?,?,1,0) ON CONFLICT(key_hash) DO UPDATE SET attempts=CASE WHEN login_rate_limits.window_started_at<=? THEN 1 ELSE login_rate_limits.attempts+1 END, window_started_at=CASE WHEN login_rate_limits.window_started_at<=? THEN excluded.window_started_at ELSE login_rate_limits.window_started_at END, blocked_until=CASE WHEN (CASE WHEN login_rate_limits.window_started_at<=? THEN 1 ELSE login_rate_limits.attempts+1 END)>=? THEN ? ELSE login_rate_limits.blocked_until END")
+     .bind(key, now, now - LOGIN_WINDOW_MS, now - LOGIN_WINDOW_MS, now - LOGIN_WINDOW_MS, LOGIN_MAX_FAILURES, now + LOGIN_BLOCK_MS).run();
+ }
+}
+async function clearLoginFailures(db, keys) {
+ await db.batch(keys.map(key => db.prepare("DELETE FROM login_rate_limits WHERE key_hash=?").bind(key)));
+}
 async function getSession(req,env){
  const token=cookieValue(req);if(!token||!env.ORG_DB)return null;
  return await env.ORG_DB.prepare("SELECT s.id_hash,s.user_id,s.organization_id,u.username,u.display_name,u.role,u.department_id,u.active,u.must_change_password,o.name AS organization_name,o.status AS organization_status FROM management_sessions s JOIN users u ON u.id=s.user_id JOIN organizations o ON o.id=s.organization_id WHERE s.id_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.active=1 AND o.status='active' LIMIT 1").bind(await sha256(token),Date.now()).first();
@@ -62,10 +90,15 @@ export async function handleOrganizationRequest(request,env){
   if(path==="/api/org/login"&&method==="POST"){
    const b=await bodyJson(request);
    if(!validText(b.username,1,50)||!validText(b.password,1,128))return fail("شناسه یا رمز عبور نادرست است.",401);
-   const u=await db.prepare("SELECT id,organization_id,username,password_hash,password_salt,password_iterations,active FROM users WHERE organization_id=? AND username=? LIMIT 1").bind(env.ORG_ID||"habib-yar",b.username.trim().toLowerCase()).first();
-   if(!u||!u.active)return fail("شناسه یا رمز عبور نادرست است.",401);
+   const orgId=env.ORG_ID||"habib-yar", username=b.username.trim().toLowerCase();
+   const rateKeys=await loginRateKeys(request,orgId,username), loginNow=Date.now();
+   await ensureLoginRateTable(db);
+   if(await isLoginBlocked(db,rateKeys,loginNow))return fail("تلاش‌های ورود بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره کوشش کنید.",429,{"retry-after":"900"});
+   const u=await db.prepare("SELECT id,organization_id,username,password_hash,password_salt,password_iterations,active FROM users WHERE organization_id=? AND username=? LIMIT 1").bind(orgId,username).first();
+   if(!u||!u.active){await recordLoginFailure(db,rateKeys,loginNow);return fail("شناسه یا رمز عبور نادرست است.",401);}
    const candidate=await passwordHash(b.password,u.password_salt,u.password_iterations);
-   if(!safeEqual(candidate,u.password_hash))return fail("شناسه یا رمز عبور نادرست است.",401);
+   if(!safeEqual(candidate,u.password_hash)){await recordLoginFailure(db,rateKeys,loginNow);return fail("شناسه یا رمز عبور نادرست است.",401);}
+   await clearLoginFailures(db,rateKeys);
    const token=randomHex(32),now=Date.now(),expires=now+SESSION_SECONDS*1000;
    await db.prepare("INSERT INTO management_sessions (id_hash,user_id,organization_id,created_at,expires_at,user_agent) VALUES (?,?,?,?,?,?)").bind(await sha256(token),u.id,u.organization_id,now,expires,(request.headers.get("user-agent")||"").slice(0,300)).run();
    await db.prepare("UPDATE users SET last_login_at=? WHERE id=?").bind(now,u.id).run();
