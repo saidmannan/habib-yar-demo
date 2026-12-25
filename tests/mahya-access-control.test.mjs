@@ -386,7 +386,8 @@ test("patient timeline events are inserted atomically with their source mutation
     helpers
   );
   assert.equal(response.status, 201);
-  assert.equal(batchStatements.length, 3);
+  assert.ok(batchStatements.length > 3);
+  assert.ok(batchStatements.some(statement => statement.sql.includes('patient_search_index')));
   assert.ok(batchStatements.some(statement => statement.sql.includes("INSERT INTO patients")));
   assert.ok(batchStatements.some(statement => statement.sql.includes("INSERT INTO audit_logs")));
   assert.ok(batchStatements.some(statement => statement.sql.includes("INSERT INTO patient_timeline_events")));
