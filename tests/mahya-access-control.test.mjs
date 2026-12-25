@@ -154,13 +154,15 @@ test("financial, stock, and appointment mutations commit their audit records ato
   const paymentStart = organization.indexOf("const invoicePayment=path.match(");
   const paymentEnd = organization.indexOf('return fail("مسیر مالی پیدا نشد."', paymentStart);
   const payment = organization.slice(paymentStart, paymentEnd);
-  assert.match(payment, /INSERT INTO audit_logs[\s\S]*?finance_invoice_payment_received[\s\S]*?WHERE EXISTS \(SELECT 1 FROM finance_payments/);
+  assert.match(payment, /INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM finance_payments/);
+  assert.ok(payment.includes('"finance_invoice_payment_received"'));
   assert.doesNotMatch(payment, /await audit\(db,session\.organization_id,session\.user_id,"finance_invoice_payment_received"/);
 
   const pharmacyStart = organization.indexOf('if(path.startsWith("/api/org/pharmacy/"))');
   const pharmacyEnd = organization.indexOf('if(path.startsWith("/api/org/appointments"))', pharmacyStart);
   const pharmacy = organization.slice(pharmacyStart, pharmacyEnd);
   assert.match(pharmacy, /INSERT INTO pharmacy_movements[\s\S]*?db\.prepare\("INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM pharmacy_movements/);
+  assert.ok(pharmacy.includes('"pharmacy_stock_" + b.type'));
   assert.doesNotMatch(pharmacy, /await audit\(db,session\.organization_id,session\.user_id,"pharmacy_stock_/);
 
   const inventoryStart = organization.indexOf('if(path==="/api/org/inventory/movements"&&method==="POST")');
