@@ -342,7 +342,7 @@ export default {
     }
 
     if (url.pathname === "/api/health") {
-      return json({ ok: true, clinic: CLINIC.name, demo: true, licenseRequired: env.ENFORCE_LICENSE === "true" });
+      return json({ ok: true, clinic: CLINIC.name, demo: true, licenseRequired: env.ENFORCE_LICENSE === "true", bootstrapConfigured: Boolean(env.ORG_BOOTSTRAP_SECRET) });
     }
 
     if (url.pathname === "/api/chat" && request.method === "POST") {
