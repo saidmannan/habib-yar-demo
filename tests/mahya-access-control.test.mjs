@@ -250,13 +250,15 @@ test("password and manager-account changes commit revocation and audit together"
 
   const accountActions = [
     ["general_manager_created", 'if(path==="/api/org/general-managers"&&method==="POST")'],
-    ["general_manager_updated", "const generalManagerMatch="],
+    ["general_manager_updated", 'if(generalManagerMatch&&method==="PATCH"){'],
     ["department_manager_created", 'if(path==="/api/org/users"&&method==="POST")'],
     ["department_manager_updated", "const match=path.match(/^\\/api\\/org\\/users/"]
   ];
   for (const [action, marker] of accountActions) {
-    const start = organization.indexOf(marker);
+    let start = organization.indexOf(marker);
     assert.notEqual(start, -1, "missing account route for " + action);
+    if (action === "department_manager_updated") start = organization.indexOf('if(match&&method==="PATCH"){', start);
+    assert.notEqual(start, -1, "missing update handler for " + action);
     const next = organization.indexOf("\n  if(", start + marker.length);
     const block = organization.slice(start, next === -1 ? undefined : next);
     assert.ok(block.includes("INSERT INTO audit_logs"), "missing audit insert for " + action);
