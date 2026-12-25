@@ -350,7 +350,7 @@ export async function handlePatientApi(request, env, session, helpers) {
     const taskAccess = session.role === "department_manager" && await db.prepare(
       "SELECT id FROM workflow_tasks WHERE organization_id=? AND encounter_id=? AND target_department_id=? AND status NOT IN ('cancelled','rejected') LIMIT 1"
     ).bind(session.organization_id, encounterId, session.department_id).first();
-    if (!granted && (session.role !== "department_manager" || (encounter.assigned_department_id !== session.department_id && !taskAccess))) {
+    if (!granted && session.role !== "owner" && (session.role !== "department_manager" || (encounter.assigned_department_id !== session.department_id && !taskAccess))) {
       return fail("این مراجعه به بخش شما اختصاص ندارد.", 403);
     }
     if (method === "GET") {
