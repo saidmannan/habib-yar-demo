@@ -357,6 +357,73 @@ export async function handleOrganizationRequest(request,env){
    }
    return fail("مسیر مالی پیدا نشد.",404);
   }
+
+  if(path.startsWith("/api/org/pharmacy/")){
+   const pharmacyId=session.organization_id+":pharmacy";
+   if(!canManage&&!(session.role==="department_manager"&&session.department_id===pharmacyId))return fail("دسترسی به مدیریت دواخانه مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS pharmacy_items (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,department_id TEXT NOT NULL,name TEXT NOT NULL,form TEXT,unit TEXT NOT NULL,batch_number TEXT,expiry_date TEXT,quantity REAL NOT NULL DEFAULT 0,min_quantity REAL NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1,created_by TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS pharmacy_items_org_expiry ON pharmacy_items(organization_id,department_id,expiry_date)").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS pharmacy_movements (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,item_id TEXT NOT NULL,movement_type TEXT NOT NULL CHECK(movement_type IN ('opening','in','out','adjustment')),quantity REAL NOT NULL,note TEXT,actor_user_id TEXT,created_at INTEGER NOT NULL)").run();
+   if(path==="/api/org/pharmacy/items"&&method==="GET"){
+    const rows=await db.prepare("SELECT id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,updated_at FROM pharmacy_items WHERE organization_id=? AND department_id=? ORDER BY name,expiry_date").bind(session.organization_id,pharmacyId).all();
+    return json({items:rows.results||[]});
+   }
+   if(path==="/api/org/pharmacy/items"&&method==="POST"){
+    const b=await bodyJson(request),quantity=Number(b.quantity??0),minimum=Number(b.minQuantity??0);
+    if(!validText(b.name,2,140)||!validText(b.unit,1,30)||!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<0||minimum<0||quantity>10000000||minimum>10000000)return fail("نام دوا، واحد و مقدار موجودی را درست وارد کنید.");
+    if(b.expiryDate!==undefined&&b.expiryDate!==""&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.expiryDate))return fail("تاریخ انقضا باید به شکل سال-ماه-روز باشد.");
+    const id=randomHex(16),now=Date.now();
+    await db.prepare("INSERT INTO pharmacy_items (id,organization_id,department_id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,pharmacyId,b.name.trim(),validText(b.form,1,80)?b.form.trim():null,b.unit.trim(),validText(b.batchNumber,1,80)?b.batchNumber.trim():null,b.expiryDate||null,quantity,minimum,session.user_id,now,now).run();
+    if(quantity>0)await db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now).run();
+    await audit(db,session.organization_id,session.user_id,"pharmacy_item_created","pharmacy_item",id,pharmacyId);
+    return json({ok:true,id},201);
+   }
+   const movement=path.match(/^\\/api\\/org\\/pharmacy\\/items\\/([a-f0-9]{32})\\/movements$/i);
+   if(movement&&method==="POST"){
+    const b=await bodyJson(request),amount=Number(b.quantity);
+    if(!["in","out"].includes(b.type)||!Number.isFinite(amount)||amount<=0||amount>10000000)return fail("نوع و مقدار گردش دوا معتبر نیست.");
+    const item=await db.prepare("SELECT id,quantity FROM pharmacy_items WHERE id=? AND organization_id=? AND department_id=? AND active=1").bind(movement[1],session.organization_id,pharmacyId).first();
+    if(!item)return fail("قلم دوا پیدا نشد.",404);
+    if(b.type==="out"&&Number(item.quantity)<amount)return fail("موجودی دوا کافی نیست.",409);
+    const next=b.type==="in"?Number(item.quantity)+amount:Number(item.quantity)-amount,now=Date.now();
+    await db.batch([
+     db.prepare("UPDATE pharmacy_items SET quantity=?,updated_at=? WHERE id=? AND organization_id=?").bind(next,now,item.id,session.organization_id),
+     db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now)
+    ]);
+    await audit(db,session.organization_id,session.user_id,"pharmacy_stock_"+b.type,"pharmacy_item",item.id,pharmacyId,{quantity:amount});
+    return json({ok:true,quantity:next});
+   }
+   return fail("مسیر دواخانه پیدا نشد.",404);
+  }
+  if(path.startsWith("/api/org/doctors/schedule")){
+   const doctorsId=session.organization_id+":doctors";
+   if(!canManage&&!(session.role==="department_manager"&&session.department_id===doctorsId))return fail("دسترسی به برنامه داکتران مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS doctor_schedules (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,doctor_name TEXT NOT NULL,specialty TEXT,weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6),start_time TEXT NOT NULL,end_time TEXT NOT NULL,location TEXT,active INTEGER NOT NULL DEFAULT 1,created_by TEXT,created_at INTEGER NOT NULL)").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS doctor_schedules_org_day ON doctor_schedules(organization_id,weekday,active)").run();
+   if(path==="/api/org/doctors/schedule"&&method==="GET"){
+    const rows=await db.prepare("SELECT id,doctor_name,specialty,weekday,start_time,end_time,location,active FROM doctor_schedules WHERE organization_id=? ORDER BY weekday,start_time,doctor_name").bind(session.organization_id).all();
+    return json({schedules:rows.results||[]});
+   }
+   if(path==="/api/org/doctors/schedule"&&method==="POST"){
+    const b=await bodyJson(request),weekday=Number(b.weekday);
+    if(!validText(b.doctorName,2,120)||!Number.isInteger(weekday)||weekday<0||weekday>6||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(b.startTime||"")||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(b.endTime||"")||b.endTime<=b.startTime)return fail("نام داکتر، روز و ساعت شروع/ختم را درست وارد کنید.");
+    if(b.specialty!==undefined&&!validText(b.specialty,2,100))return fail("تخصص معتبر نیست.");
+    const id=randomHex(16),now=Date.now();
+    await db.prepare("INSERT INTO doctor_schedules (id,organization_id,doctor_name,specialty,weekday,start_time,end_time,location,active,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,1,?,?)").bind(id,session.organization_id,b.doctorName.trim(),b.specialty?b.specialty.trim():null,weekday,b.startTime,b.endTime,b.location&&validText(b.location,1,100)?b.location.trim():null,session.user_id,now).run();
+    await audit(db,session.organization_id,session.user_id,"doctor_schedule_created","doctor_schedule",id,doctorsId);
+    return json({ok:true,id},201);
+   }
+   const scheduleMatch=path.match(/^\\/api\\/org\\/doctors\\/schedule\\/([a-f0-9]{32})$/i);
+   if(scheduleMatch&&method==="PATCH"){
+    const b=await bodyJson(request);
+    if(typeof b.active!=="boolean")return fail("وضعیت برنامه معتبر نیست.");
+    const result=await db.prepare("UPDATE doctor_schedules SET active=? WHERE id=? AND organization_id=?").bind(b.active?1:0,scheduleMatch[1],session.organization_id).run();
+    if(!result.meta?.changes)return fail("برنامه پیدا نشد.",404);
+    await audit(db,session.organization_id,session.user_id,"doctor_schedule_status_changed","doctor_schedule",scheduleMatch[1],doctorsId,{active:b.active});
+    return json({ok:true});
+   }
+   return fail("مسیر برنامه داکتران پیدا نشد.",404);
+  }
   if(path==="/api/org/inventory"&&(method==="GET"||method==="POST")){
    const logisticsId=session.organization_id+":logistics";
    if(session.role==="department_manager"&&session.department_id!==logisticsId)return fail("دسترسی شما به گدام و تدارکات مجاز نیست.",403);
