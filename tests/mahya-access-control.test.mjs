@@ -270,3 +270,23 @@ test("password and manager-account changes commit revocation and audit together"
   assert.ok(appointments.includes("appointment_status_changed"));
   assert.ok(appointments.includes("UPDATE doctor_appointments") && appointments.includes("INSERT INTO audit_logs") && appointments.includes("WHERE EXISTS (SELECT 1 FROM doctor_appointments"));
 });
+
+
+test("owner bootstrap and successful login write their audit rows in the same D1 batch", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const bootstrapStart = organization.indexOf('if(path==="/api/org/bootstrap-owner"');
+  const bootstrapEnd = organization.indexOf('if(path==="/api/org/login"', bootstrapStart);
+  const bootstrap = organization.slice(bootstrapStart, bootstrapEnd);
+  assert.ok(bootstrap.includes("statements.push(db.prepare(\"INSERT INTO audit_logs"));
+  assert.ok(bootstrap.includes("await db.batch(statements)"));
+  assert.ok(!bootstrap.includes('await audit(db,env.ORG_ID,userId,"bootstrap_owner_created"'));
+
+  const loginStart = organization.indexOf('if(path==="/api/org/login"');
+  const loginEnd = organization.indexOf('if(path==="/api/org/session"', loginStart);
+  const login = organization.slice(loginStart, loginEnd);
+  assert.ok(login.includes("const tokenHash=await sha256(token)"));
+  assert.ok(login.includes("await db.batch(["));
+  assert.ok(login.includes("INSERT INTO management_sessions"));
+  assert.ok(login.includes("INSERT INTO audit_logs"));
+  assert.ok(!login.includes('await audit(db,u.organization_id,u.id,"login"'));
+});
