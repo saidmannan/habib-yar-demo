@@ -578,10 +578,12 @@ export async function handleOrganizationRequest(request,env){
     const id=randomHex(16),now=Date.now();
     let inserted;
     try{
-     inserted=await db.prepare("INSERT INTO doctor_appointments (id,organization_id,patient_id,doctor_name,scheduled_at,status,created_by,created_at,updated_at) SELECT ?,?,?,?,?, 'pending',?,?,? WHERE NOT EXISTS (SELECT 1 FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed'))").bind(id,session.organization_id,patient.id,doctorName,scheduledAt,session.user_id,now,now,session.organization_id,doctorName,scheduledAt).run();
+     inserted=await db.batch([
+      db.prepare("INSERT INTO doctor_appointments (id,organization_id,patient_id,doctor_name,scheduled_at,status,created_by,created_at,updated_at) SELECT ?,?,?,?,?, 'pending',?,?,? WHERE NOT EXISTS (SELECT 1 FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed'))").bind(id,session.organization_id,patient.id,doctorName,scheduledAt,session.user_id,now,now,session.organization_id,doctorName,scheduledAt),
+      db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM doctor_appointments WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"appointment_created","appointment",id,session.department_id,JSON.stringify({scheduledAt}),now,id,session.organization_id)
+     ]);
     }catch(error){if(String(error).includes("UNIQUE"))return fail("این زمان برای داکتر قبلاً رزرو شده است؛ زمان دیگری انتخاب کنید.",409);throw error;}
-    if(!inserted.meta?.changes)return fail("این زمان برای داکتر قبلاً رزرو شده است؛ زمان دیگری انتخاب کنید.",409);
-    await audit(db,session.organization_id,session.user_id,"appointment_created","appointment",id,session.department_id,{scheduledAt});
+    if(!inserted[0]?.meta?.changes)return fail("این زمان برای داکتر قبلاً رزرو شده است؛ زمان دیگری انتخاب کنید.",409);
     return json({ok:true,id},201);
    }
    const match=path.match(/^\/api\/org\/appointments\/([a-f0-9]{32})$/i);
