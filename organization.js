@@ -1,4 +1,5 @@
 import { handlePatientApi } from "./mahya-patient-api.js";
+import { encryptPatientPayload, decryptPatientPayload } from "./mahya-crypto.js";
 
 const COOKIE = "hy_org_session";
 const SESSION_SECONDS = 8 * 60 * 60;
@@ -218,6 +219,41 @@ export async function handleOrganizationRequest(request,env){
 
 
 
+
+  if(path==="/api/org/hr/staff"||/^\/api\/org\/hr\/staff\/[a-f0-9]{32}$/i.test(path)){
+   const hrAccess=canManage||(session.role==="department_manager"&&session.department_id===session.organization_id+":hr");
+   if(!hrAccess)return fail("دسترسی به معلومات منابع بشری مجاز نیست.",403);
+   if(!env.PATIENT_DATA_ENCRYPTION_KEY)return fail("کلید رمزگذاری معلومات محرمانه تنظیم نشده است.",503);
+   await db.prepare("CREATE TABLE IF NOT EXISTS hr_staff_records (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, payload_ciphertext TEXT NOT NULL, encryption_key_version INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','inactive')), created_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS hr_staff_org_created ON hr_staff_records(organization_id,created_at DESC)").run();
+   const context=id=>({organizationId:session.organization_id,recordId:id,purpose:"hr_staff_record"});
+   if(path==="/api/org/hr/staff"&&method==="GET"){
+    const rows=await db.prepare("SELECT id,payload_ciphertext,encryption_key_version,status,created_at,updated_at FROM hr_staff_records WHERE organization_id=? ORDER BY created_at DESC LIMIT 300").bind(session.organization_id).all();
+    const staff=[];
+    for(const row of rows.results||[])staff.push({id:row.id,...await decryptPatientPayload(row.payload_ciphertext,env,context(row.id)),status:row.status,createdAt:row.created_at,updatedAt:row.updated_at});
+    await audit(db,session.organization_id,session.user_id,"hr_staff_list_read","hr_staff",null,session.department_id,{count:staff.length});
+    return json({staff});
+   }
+   if(path==="/api/org/hr/staff"&&method==="POST"){
+    const b=await bodyJson(request);
+    const payload={fullName:String(b.fullName||"").trim(),jobTitle:String(b.jobTitle||"").trim(),employeeCode:String(b.employeeCode||"").trim(),department:String(b.department||"").trim()};
+    if(!validText(payload.fullName,2,120)||!validText(payload.jobTitle,2,100)||payload.employeeCode.length>50||payload.department.length>100)return fail("نام کارمند و عنوان وظیفه را درست وارد کنید.");
+    const id=randomHex(16),createdAt=Date.now(),encrypted=await encryptPatientPayload(payload,env,context(id));
+    await db.prepare("INSERT INTO hr_staff_records (id,organization_id,payload_ciphertext,encryption_key_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'active',?,?,?)").bind(id,session.organization_id,encrypted,Number(env.PATIENT_DATA_KEY_VERSION||1),session.user_id,createdAt,createdAt).run();
+    await audit(db,session.organization_id,session.user_id,"hr_staff_created","hr_staff",id,session.department_id);
+    return json({ok:true,id},201);
+   }
+   const match=path.match(/^\/api\/org\/hr\/staff\/([a-f0-9]{32})$/i);
+   if(match&&method==="PATCH"){
+    const b=await bodyJson(request);
+    if(typeof b.active!=="boolean")return fail("وضعیت کارمند معتبر نیست.");
+    const result=await db.prepare("UPDATE hr_staff_records SET status=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.active?"active":"inactive",Date.now(),match[1],session.organization_id).run();
+    if(!result.meta?.changes)return fail("کارمند پیدا نشد.",404);
+    await audit(db,session.organization_id,session.user_id,"hr_staff_status_changed","hr_staff",match[1],session.department_id,{active:b.active});
+    return json({ok:true});
+   }
+   return fail("مسیر منابع بشری پیدا نشد.",404);
+  }
   const operationalModules=new Set(["information","wards","equipment","general_services","public_relations"]);
   const operationMatch=path.match(/^\/api\/org\/operations\/([a-z_]+)(?:\/([a-f0-9]{32}))?$/i);
   if(operationMatch&&(method==="GET"||method==="POST"||method==="PATCH")){
