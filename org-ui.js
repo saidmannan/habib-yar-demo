@@ -794,6 +794,13 @@
     if(chatCard&&chatCardHomeParent){
       chatCardHomeParent.insertBefore(chatCard,chatCardHomeNext&&chatCardHomeNext.parentNode===chatCardHomeParent?chatCardHomeNext:null);hideChatCard();
     }
+    if(chatCard){
+      chatCard.removeAttribute("style");
+      const messages=$("messages");if(messages)messages.removeAttribute("style");
+      const suggestions=$("suggestions");if(suggestions)suggestions.removeAttribute("style");
+      const composer=$("chat-form");if(composer)composer.removeAttribute("style");
+      const privacy=chatCard.querySelector(".privacy");if(privacy)privacy.hidden=false;
+    }
     if(detail){detail.replaceChildren();detail.hidden=true;detail.removeAttribute("style");detail.removeAttribute("role");detail.removeAttribute("aria-label");}
     const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=false;
     const heading=orgView.querySelector(".org-heading");if(heading)heading.hidden=false;
@@ -807,9 +814,18 @@
     enterModuleView();
     if((card.dataset.module||"")==="چت با هوش مصنوعی"){
       setupChatModule();detail.replaceChildren();
-      const heading=document.createElement("strong");heading.textContent="چت با هوش مصنوعی";
-      const intro=document.createElement("p");intro.textContent="برای گفتگو با دستیار هوشمند پیام خود را بنویسید.";
-      detail.append(heading,intro);if(chatCard){showChatCard();detail.append(chatCard);}
+      detail.style.display="flex";detail.style.flexDirection="column";detail.style.gap="10px";
+      const heading=document.createElement("strong");heading.textContent="چت با هوش مصنوعی";heading.style.cssText="font-size:17px;flex:0 0 auto";
+      const intro=document.createElement("p");intro.textContent="برای گفتگو با دستیار هوشمند پیام خود را بنویسید.";intro.style.cssText="font-size:12px;color:#71877f;flex:0 0 auto";
+      detail.append(heading,intro);
+      if(chatCard){
+        showChatCard();chatCard.style.cssText="display:flex;flex:1 1 auto;flex-direction:column;min-height:0;width:100%;max-width:none;margin:0;border:0;border-radius:0;box-shadow:none;overflow:hidden";
+        const messages=$("messages");if(messages)messages.style.cssText="flex:1 1 auto;min-height:0;height:auto;max-height:none;overflow-y:auto;padding:16px";
+        const suggestions=$("suggestions");if(suggestions)suggestions.style.cssText="flex:0 0 auto;display:flex;gap:6px;flex-wrap:wrap;padding:8px 10px";
+        const composer=$("chat-form");if(composer)composer.style.cssText="flex:0 0 auto;display:flex;gap:8px;padding:10px";
+        const privacy=chatCard.querySelector(".privacy");if(privacy)privacy.hidden=true;
+        detail.append(chatCard);
+      }
       addModuleBackButton();initializeOrganizationChat();return;
     }
     if(chatCard)hideChatCard();
