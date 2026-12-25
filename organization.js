@@ -147,6 +147,19 @@ export async function handleOrganizationRequest(request,env){
   }
   if(session.must_change_password)return fail("برای ادامه، ابتدا باید رمز موقت خود را تغییر دهید.",403);
 
+  // Ensure the encrypted chat schema exists and upgrade legacy column names safely.
+  if(path.startsWith("/api/org/chat/")){
+   await db.prepare("CREATE TABLE IF NOT EXISTS org_chat_conversations (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,title TEXT NOT NULL DEFAULT 'گفتگوی تازه',memory_summary_ciphertext TEXT NOT NULL DEFAULT '',summary_message_count INTEGER NOT NULL DEFAULT 0 CHECK(summary_message_count>=0),created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(id,organization_id,user_id))").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS org_chat_messages (id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,organization_id TEXT NOT NULL,user_id TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('user','assistant')),content_ciphertext TEXT NOT NULL CHECK(length(content_ciphertext)>0),created_at INTEGER NOT NULL,FOREIGN KEY(conversation_id,organization_id,user_id) REFERENCES org_chat_conversations(id,organization_id,user_id) ON DELETE CASCADE)").run();
+   const conversationColumns=await db.prepare("PRAGMA table_info(org_chat_conversations)").all();
+   const conversationNames=new Set((conversationColumns.results||[]).map(column=>column.name));
+   if(conversationNames.has("memory_summary")&&!conversationNames.has("memory_summary_ciphertext"))await db.prepare("ALTER TABLE org_chat_conversations RENAME COLUMN memory_summary TO memory_summary_ciphertext").run();
+   const messageColumns=await db.prepare("PRAGMA table_info(org_chat_messages)").all();
+   const messageNames=new Set((messageColumns.results||[]).map(column=>column.name));
+   if(messageNames.has("content")&&!messageNames.has("content_ciphertext"))await db.prepare("ALTER TABLE org_chat_messages RENAME COLUMN content TO content_ciphertext").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS idx_org_chat_conversations_owner ON org_chat_conversations(organization_id,user_id,updated_at DESC)").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS idx_org_chat_messages_history ON org_chat_messages(conversation_id,organization_id,user_id,created_at,id)").run();
+  }
   // Private durable AI conversations, strictly scoped to the authenticated user and organization.
   if(path==="/api/org/chat/conversations"&&method==="GET"){
    const rows=await db.prepare("SELECT id,title,created_at,updated_at,(SELECT COUNT(*) FROM org_chat_messages m WHERE m.conversation_id=c.id AND m.organization_id=c.organization_id AND m.user_id=c.user_id) AS message_count FROM org_chat_conversations c WHERE organization_id=? AND user_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.organization_id,session.user_id).all();
@@ -845,5 +858,5 @@ export async function handleOrganizationRequest(request,env){
   }
 
   return fail("مسیر درخواستی سازمانی پیدا نشد.",404);
- }catch(_error){return fail("در پردازش درخواست سازمانی خطای داخلی رخ داد. لطفاً دوباره کوشش کنید.",500);}
+ }catch(_error){console.error("Organization API failure",path,_error);return fail("در پردازش درخواست سازمانی خطای داخلی رخ داد. لطفاً دوباره کوشش کنید.",500);}
 }
