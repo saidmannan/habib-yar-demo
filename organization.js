@@ -450,7 +450,7 @@ export async function handleOrganizationRequest(request,env){
     await audit(db,session.organization_id,session.user_id,"appointment_created","appointment",id,session.department_id,{scheduledAt});
     return json({ok:true,id},201);
    }
-   const match=path.match(/^\\/api\\/org\\/appointments\\/([a-f0-9]{32})$/i);
+   const match=path.match(/^\/api\/org\/appointments\/([a-f0-9]{32})$/i);
    if(match&&method==="PATCH"){
     const b=await bodyJson(request);
     if(!["confirmed","completed","cancelled"].includes(b.status))return fail("وضعیت نوبت معتبر نیست.");
