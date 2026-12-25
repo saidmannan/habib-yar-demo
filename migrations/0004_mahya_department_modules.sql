@@ -116,6 +116,20 @@ CREATE TABLE IF NOT EXISTS pharmacy_movements (
   created_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS doctor_appointments (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  patient_id TEXT NOT NULL,
+  doctor_name TEXT NOT NULL,
+  scheduled_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','completed','cancelled')),
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY(patient_id,organization_id) REFERENCES patients(id,organization_id)
+);
+CREATE INDEX IF NOT EXISTS doctor_appointments_org_date ON doctor_appointments(organization_id,scheduled_at,status);
+
 CREATE TABLE IF NOT EXISTS doctor_schedules (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL,
