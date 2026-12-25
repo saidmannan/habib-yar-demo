@@ -162,7 +162,7 @@ test("financial, stock, and appointment mutations commit their audit records ato
   const pharmacyEnd = organization.indexOf('if(path.startsWith("/api/org/appointments"))', pharmacyStart);
   const pharmacy = organization.slice(pharmacyStart, pharmacyEnd);
   assert.match(pharmacy, /INSERT INTO pharmacy_movements[\s\S]*?db\.prepare\("INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM pharmacy_movements/);
-  assert.ok(pharmacy.includes('"pharmacy_stock_" + b.type'));
+  assert.ok(pharmacy.includes('"pharmacy_stock_"+b.type'));
   assert.doesNotMatch(pharmacy, /await audit\(db,session\.organization_id,session\.user_id,"pharmacy_stock_/);
 
   const inventoryStart = organization.indexOf('if(path==="/api/org/inventory/movements"&&method==="POST")');
