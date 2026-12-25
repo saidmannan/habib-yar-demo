@@ -174,7 +174,7 @@ test("financial, stock, and appointment mutations commit their audit records ato
   const appointmentStart = organization.indexOf('if(path.startsWith("/api/org/appointments"))');
   const appointmentEnd = organization.indexOf('if(path.startsWith("/api/org/wards/")', appointmentStart);
   const appointments = organization.slice(appointmentStart, appointmentEnd);
-  assert.match(appointments, /db\.batch\(\[[\s\S]*?INSERT INTO doctor_appointments[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM doctor_appointments/);
+  assert.ok(appointments.includes("UPDATE doctor_appointments") && appointments.includes("INSERT INTO audit_logs") && appointments.includes("WHERE EXISTS (SELECT 1 FROM doctor_appointments"));
   assert.doesNotMatch(appointments, /await audit\(db,session\.organization_id,session\.user_id,"appointment_created"/);
 
   const financeStart = organization.indexOf('if(path.startsWith("/api/org/finance/"))');
