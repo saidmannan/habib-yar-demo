@@ -12,9 +12,13 @@
   }
   function addPanel(){
     if($("org-user-admin"))return;
-    const panel=document.createElement("section");panel.id="org-user-admin";panel.className="org-notice";
-    panel.style.cssText="margin-top:16px;background:#fff;border:1px solid #dce9e2;border-radius:14px;padding:15px;color:#193d36";
-    panel.innerHTML='<h3 style="margin:0 0 12px;font-size:14px">مدیریت حساب مدیران بخش‌ها</h3>'+
+    const panel=document.createElement("section");panel.id="org-user-admin";
+    panel.style.cssText="margin-top:16px;background:#fff;border:1px solid #dce9e2;border-radius:14px;padding:12px;color:#193d36";
+    panel.innerHTML='<details id="org-user-settings">'+
+      '<summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700;font-size:14px;list-style-position:inside;padding:5px">'+
+      '<span>تنظیمات و مدیریت حساب‌های کاربری</span><small style="font-weight:400;color:#71877f">ایجاد، جست‌وجو و تنظیم دسترسی مدیران</small></summary>'+
+      '<div style="display:grid;gap:12px;padding:12px 2px 2px">'+
+      '<h3 style="margin:0;font-size:13px">ایجاد حساب مدیر بخش</h3>'+
       '<form id="org-create-user" style="display:grid;gap:8px;max-width:620px">'+
       '<input id="new-manager-name" maxlength="100" placeholder="نام مدیر بخش" required>'+
       '<input id="new-manager-username" maxlength="50" placeholder="شناسه کاربری (انگلیسی)" required>'+
@@ -22,11 +26,14 @@
       '<input id="new-manager-password" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="رمز موقت؛ حداقل ۱۲ حرف" required>'+
       '<button id="new-manager-submit" type="submit">ایجاد حساب مدیر بخش</button>'+
       '<p id="org-user-status" role="status" style="font-size:11px;margin:0"></p></form>'+
-      '<div id="org-users-list" style="display:grid;gap:8px;margin-top:14px"></div>';
+      '<div style="border-top:1px solid #e2ece7;padding-top:12px;display:grid;gap:8px">'+
+      '<h3 style="margin:0;font-size:13px">فهرست مدیران بخش‌ها</h3>'+
+      '<input id="org-user-search" type="search" placeholder="جست‌وجوی نام، شناسه یا بخش مدیر…">'+
+      '<div id="org-users-list" style="display:grid;gap:8px"></div></div></div></details>';
     if(currentUser?.role==="owner"){
-      const general=document.createElement("section");general.style.cssText="margin-top:14px;padding-top:12px;border-top:1px solid #e2ece7;display:grid;gap:8px";
-      general.innerHTML='<h3 style="margin:0;font-size:13px">مدیریت مدیران عمومی</h3>'+
-        '<form id="org-create-general-manager" style="display:grid;gap:8px">'+
+      const general=document.createElement("section");general.style.cssText="margin-top:12px;padding-top:12px;border-top:1px solid #e2ece7;display:grid;gap:8px";
+      general.innerHTML='<h3 style="margin:0;font-size:13px">مدیریت حساب مدیران عمومی</h3>'+
+        '<form id="org-create-general-manager" style="display:grid;gap:8px;max-width:620px">'+
         '<input id="new-general-name" maxlength="100" placeholder="نام مدیر عمومی" required>'+
         '<input id="new-general-username" maxlength="50" placeholder="شناسه کاربری (انگلیسی)" required>'+
         '<input id="new-general-password" type="password" minlength="12" maxlength="128" placeholder="رمز موقت؛ حداقل ۱۲ حرف" required>'+
@@ -34,7 +41,9 @@
         '<div id="org-general-managers-list" style="display:grid;gap:7px"></div>';
       panel.appendChild(general);
     }
-    orgView.appendChild(panel);$("org-create-user").addEventListener("submit",createManager);
+    orgView.appendChild(panel);
+    $("org-create-user").addEventListener("submit",createManager);
+    $("org-user-search").addEventListener("input",filterManagerRows);
     if(currentUser?.role==="owner"){
       $("org-create-general-manager").addEventListener("submit",createGeneralManager);
       loadGeneralManagers();
@@ -45,27 +54,38 @@
     select.innerHTML='<option value="">انتخاب بخش</option>';
     data.departments.forEach(d=>{const o=document.createElement("option");o.value=d.id;o.textContent=d.name;select.appendChild(o);});
   }
+  function filterManagerRows(){
+    const query=String($("org-user-search")?.value||"").trim().toLowerCase();
+    $("org-users-list")?.querySelectorAll("[data-manager-row]").forEach(row=>{row.hidden=!!query&&!row.dataset.search.includes(query);});
+  }
   async function loadUsers(){
     const data=await api("/api/org/users"),list=$("org-users-list");if(!list)return;list.replaceChildren();
     const departments=(await api("/api/org/departments")).departments;
     if(!data.users.length){list.textContent="هنوز حساب مدیر بخشی ساخته نشده است.";return;}
     data.users.forEach(user=>{
-      const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:10px;padding:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px";
+      const row=document.createElement("div");row.dataset.managerRow="true";
+      row.dataset.search=(user.display_name+" "+user.username+" "+(user.department_name||"")).toLowerCase();
+      row.style.cssText="border:1px solid #e2ece7;border-radius:10px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:8px";
       const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("p");
-      title.style.fontSize="12px";title.textContent=user.display_name+" — "+user.department_name;
+      title.style.cssText="font-size:12px;display:block";title.textContent=user.display_name+" — "+user.department_name;
       meta.style.cssText="font-size:10px;color:#71877f;margin:4px 0 0";meta.textContent="@"+user.username+" · "+(user.active?"فعال":"غیرفعال");
       info.append(title,meta);
-      const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
-      const toggle=document.createElement("button");toggle.type="button";toggle.textContent=user.active?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.background=user.active?"#9b4138":"#18785f";
+      const actions=document.createElement("details");actions.style.cssText="position:relative;flex:0 0 auto";
+      const summary=document.createElement("summary");summary.textContent="عملیات";summary.style.cssText="cursor:pointer;padding:7px 10px;border:1px solid #dce8e4;border-radius:8px;font-size:11px;list-style-position:inside";
+      const tools=document.createElement("div");tools.style.cssText="display:grid;gap:7px;min-width:180px;padding:9px;margin-top:6px;background:#f8fbf9;border:1px solid #dce8e4;border-radius:9px";
+      const toggle=document.createElement("button");toggle.type="button";toggle.textContent=user.active?"غیرفعال‌سازی حساب":"فعال‌سازی حساب";toggle.style.background=user.active?"#9b4138":"#18785f";
       toggle.addEventListener("click",()=>updateUser(user.id,{active:!user.active}));
-      const reset=document.createElement("button");reset.type="button";reset.textContent="تغییر رمز";reset.style.background="#526b63";
+      const reset=document.createElement("button");reset.type="button";reset.textContent="تغییر رمز عبور";reset.style.background="#526b63";
       reset.addEventListener("click",()=>{const p=prompt("رمز تازه را وارد کنید (حداقل ۱۲ حرف):");if(p)updateUser(user.id,{password:p});});
-      const department=document.createElement("select");department.style.cssText="max-width:150px;padding:7px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:10px";
+      const department=document.createElement("select");department.style.cssText="width:100%;padding:7px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";
       departments.forEach(d=>{const option=document.createElement("option");option.value=d.id;option.textContent=d.name;option.selected=d.id===user.department_id;department.append(option);});
-      const move=document.createElement("button");move.type="button";move.textContent="تغییر بخش";move.style.background="#526b63";
+      const move=document.createElement("button");move.type="button";move.textContent="تغییر بخش مدیر";move.style.background="#526b63";
       move.addEventListener("click",()=>updateUser(user.id,{departmentId:department.value}));
-      actions.append(toggle,reset,department,move);row.append(info,actions);list.appendChild(row);
+      tools.append(toggle,reset,department,move);actions.append(summary,tools);row.append(info,actions);list.appendChild(row);
     });
+    filterManagerRows();
+    const count=document.createElement("small");count.style.cssText="color:#71877f;font-size:10px";count.textContent="تعداد مدیران بخش: "+data.users.length;
+    list.prepend(count);
   }
   async function loadGeneralManagers(){
     const list=$("org-general-managers-list");if(!list)return;
@@ -73,14 +93,16 @@
       const data=await api("/api/org/general-managers");list.replaceChildren();
       if(!data.users.length){list.textContent="هنوز مدیر عمومی ساخته نشده است.";return;}
       data.users.forEach(user=>{
-        const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid #e2ece7;border-radius:9px;padding:9px";
+        const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid #e2ece7;border-radius:9px;padding:9px";
         const info=document.createElement("strong");info.textContent=user.display_name+" · @"+user.username+" · "+(user.active?"فعال":"غیرفعال");info.style.fontSize="11px";
-        const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px";
+        const actions=document.createElement("details");actions.style.cssText="flex:0 0 auto";
+        const summary=document.createElement("summary");summary.textContent="عملیات";summary.style.cssText="cursor:pointer;padding:7px 10px;border:1px solid #dce8e4;border-radius:8px;font-size:11px;list-style-position:inside";
+        const tools=document.createElement("div");tools.style.cssText="display:grid;gap:7px;padding:8px;margin-top:5px;border:1px solid #dce8e4;border-radius:8px";
         const toggle=document.createElement("button");toggle.type="button";toggle.textContent=user.active?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.background=user.active?"#9b4138":"#18785f";
         toggle.addEventListener("click",async()=>{await updateGeneralManager(user.id,{active:!user.active});});
         const reset=document.createElement("button");reset.type="button";reset.textContent="تغییر رمز";reset.style.background="#526b63";
         reset.addEventListener("click",async()=>{const password=prompt("رمز تازه؛ حداقل ۱۲ حرف:");if(password)await updateGeneralManager(user.id,{password});});
-        actions.append(toggle,reset);row.append(info,actions);list.append(row);
+        tools.append(toggle,reset);actions.append(summary,tools);row.append(info,actions);list.append(row);
       });
     }catch(e){list.textContent=e.message;}
   }
