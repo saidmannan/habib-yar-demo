@@ -191,6 +191,36 @@
   }
 
 
+
+  async function openHrWorkspace(){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent="منابع بشری — فهرست کارمندان";
+    const intro=document.createElement("p");intro.textContent="معلومات کارمندان در سرور رمزگذاری می‌شود. فقط معلومات ضروری وظیفوی را ثبت کنید؛ اسناد هویتی، معلومات صحی و معلومات بانکی را وارد نکنید.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
+    const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const make=(placeholder,max)=>{const el=document.createElement("input");el.placeholder=placeholder;el.required=true;el.maxLength=max;el.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return el;};
+    const name=make("نام کارمند",120),job=make("عنوان وظیفه",100),code=make("کود کارمند (اختیاری)",50),department=make("بخش مربوط",100);
+    code.required=false;department.required=false;
+    const save=document.createElement("button");save.type="submit";save.textContent="ثبت کارمند";save.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:10px;background:#18785f;color:white;font:inherit";
+    form.append(name,job,code,department,save);
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:7px";
+    detail.append(title,intro,status,form,list);
+    const refresh=async()=>{
+      try{const data=await api("/api/org/hr/staff");list.replaceChildren();
+        if(!data.staff.length){const empty=document.createElement("small");empty.textContent="هنوز کارمندی ثبت نشده است.";list.append(empty);}
+        data.staff.forEach(person=>{const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid #e2ece7;border-radius:9px;padding:9px";
+          const info=document.createElement("div"),heading=document.createElement("strong"),meta=document.createElement("small");
+          heading.textContent=person.fullName;heading.style.fontSize="11px";meta.textContent=person.jobTitle+(person.department?" · "+person.department:"")+(person.employeeCode?" · "+person.employeeCode:"")+" · "+(person.status==="active"?"فعال":"غیرفعال");meta.style.cssText="display:block;font-size:10px;color:#71877f;margin-top:4px";info.append(heading,meta);
+          const toggle=document.createElement("button");toggle.type="button";toggle.textContent=person.status==="active"?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";
+          toggle.addEventListener("click",async()=>{toggle.disabled=true;try{await api("/api/org/hr/staff/"+person.id,{method:"PATCH",body:JSON.stringify({active:person.status!=="active"})});await refresh();}catch(e){status.textContent=e.message;}finally{toggle.disabled=false;}});
+          row.append(info,toggle);list.append(row);
+        });
+      }catch(e){status.textContent=e.message;}
+    };
+    form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/hr/staff",{method:"POST",body:JSON.stringify({fullName:name.value.trim(),jobTitle:job.value.trim(),employeeCode:code.value.trim(),department:department.value.trim()})});form.reset();await refresh();status.textContent="معلومات کارمند با رمزگذاری ذخیره شد.";}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+    await refresh();
+  }
+
   async function openOperationsWorkspace(moduleCode,moduleTitle){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent=moduleTitle+" — ثبت و پیگیری";
@@ -423,6 +453,7 @@
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
     if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
+    if(code==="hr"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("منابع بشری"))){openHrWorkspace();return;}
     const operationMap=[["information","معلومات"],["wards","بسترها"],["equipment","تجهیزات"],["general_services","خدمات عمومی"],["public_relations","روابط عمومی"]];
     const operation=operationMap.find(([key,label])=>code===key||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes(label)));
     if(operation){openOperationsWorkspace(operation[0],card.dataset.module||departmentNames[operation[0]]);return;}if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){openPatientWorkspace(code);return;}
