@@ -190,6 +190,44 @@
     await refreshInventory();
   }
 
+
+  async function openOperationsWorkspace(moduleCode,moduleTitle){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent=moduleTitle+" — ثبت و پیگیری";
+    const intro=document.createElement("p");intro.textContent="ثبت‌های این بخش در پایگاه داده آزمایشی ذخیره می‌شوند. نام و معلومات شخصی مریضان را در این قسمت وارد نکنید.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
+    const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const titleInput=document.createElement("input");titleInput.placeholder=moduleCode==="wards"?"شماره بستر یا اتاق":"عنوان ثبت";titleInput.required=true;titleInput.maxLength=140;
+    const details=document.createElement("textarea");details.placeholder="توضیحات و معلومات غیرشخصی";details.rows=3;details.maxLength=1000;details.style.cssText="width:100%;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
+    const state=document.createElement("select");
+    const states=moduleCode==="public_relations"?[["active","فعال/قابل نمایش"],["inactive","غیرفعال"]]:[["pending","در انتظار"],["in_progress","در حال اجرا"],["completed","تکمیل"],["inactive","غیرفعال"]];
+    states.forEach(([v,l])=>{const o=document.createElement("option");o.value=v;o.textContent=l;state.append(o);});
+    const save=document.createElement("button");save.type="submit";save.textContent="ثبت معلومات";
+    [titleInput,details,state].forEach(x=>x.style.cssText+=";min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px");
+    save.style.cssText="border:0;border-radius:8px;padding:10px;background:#18785f;color:white;font:inherit";
+    form.append(titleInput,details,state,save);
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";
+    detail.append(title,intro,status,form,list);
+    const refresh=async()=>{
+      try{
+        const data=await api("/api/org/operations/"+moduleCode);list.replaceChildren();
+        if(!data.records.length){const empty=document.createElement("small");empty.textContent="هنوز ثبتی وجود ندارد.";list.append(empty);return;}
+        data.records.forEach(record=>{
+          const row=document.createElement("section");row.style.cssText="border:1px solid #e2ece7;border-radius:9px;padding:10px;display:grid;gap:6px";
+          const heading=document.createElement("strong");heading.textContent=record.title;heading.style.fontSize="12px";
+          const body=document.createElement("p");body.textContent=record.details||"بدون توضیحات";body.style.cssText="font-size:11px;margin:0;white-space:pre-wrap";
+          const meta=document.createElement("small");meta.textContent="وضعیت: "+record.status+" · "+new Date(record.updated_at).toLocaleString();meta.style.color="#71877f";
+          const change=document.createElement("select");states.forEach(([v,l])=>{const o=document.createElement("option");o.value=v;o.textContent=l;o.selected=v===record.status;change.append(o);});
+          const update=document.createElement("button");update.type="button";update.textContent="تغییر وضعیت";update.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";
+          update.addEventListener("click",async()=>{update.disabled=true;try{await api("/api/org/operations/"+moduleCode+"/"+record.id,{method:"PATCH",body:JSON.stringify({status:change.value})});await refresh();}catch(e){status.textContent=e.message;}finally{update.disabled=false;}});
+          row.append(heading,body,meta,change,update);list.append(row);
+        });
+      }catch(e){status.textContent=e.message;}
+    };
+    form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/operations/"+moduleCode,{method:"POST",body:JSON.stringify({title:titleInput.value.trim(),details:details.value.trim(),status:state.value})});form.reset();await refresh();status.textContent="ثبت با موفقیت ذخیره شد.";}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+    await refresh();
+  }
+
   async function openFinanceWorkspace(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const heading=document.createElement("strong");heading.textContent="مالی و حسابداری — صندوق و ثبت عواید و مصارف";
@@ -384,7 +422,10 @@
     const detail=$("module-detail");if(!detail)return;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
-    if(code==="finance"){openFinanceWorkspace();return;}if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){openPatientWorkspace(code);return;}
+    if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
+    const operationMap=[["information","معلومات"],["wards","بسترها"],["equipment","تجهیزات"],["general_services","خدمات عمومی"],["public_relations","روابط عمومی"]];
+    const operation=operationMap.find(([key,label])=>code===key||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes(label)));
+    if(operation){openOperationsWorkspace(operation[0],card.dataset.module||departmentNames[operation[0]]);return;}if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){openPatientWorkspace(code);return;}
     detail.replaceChildren();const heading=document.createElement("strong"),paragraph=document.createElement("p");heading.textContent=card.dataset.module||"بخش انتخاب‌شده";paragraph.textContent=card.dataset.detail||"برای این بخش توضیحات بیشتری ثبت نشده است.";detail.append(heading,paragraph);
   }
 
