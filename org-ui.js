@@ -203,7 +203,7 @@
     detail.append(title,intro,status,grid,finance);
     try{
       const data=await api("/api/org/reports/overview");grid.replaceChildren();
-      const labels=[["departments","بخش‌های فعال"],["activeUsers","حساب‌های فعال"],["departmentManagers","مدیران بخش"],["patients","پرونده‌های مریضان"],["openEncounters","مراجعه‌های باز"],["pendingTasks","درخواست‌های در جریان"],["financeEntries","ثبت‌های مالی"],["activeStaff","کارمندان فعال"],["openOperations","کارهای عملیاتی باز"],["lowStockItems","اقلام با موجودی کم"]];
+      const labels=[["departments","بخش‌های فعال"],["activeUsers","حساب‌های فعال"],["departmentManagers","مدیران بخش"],["patients","پرونده‌های مریضان"],["openEncounters","مراجعه‌های باز"],["pendingTasks","درخواست‌های در جریان"],["financeEntries","ثبت‌های مالی"],["activeStaff","کارمندان فعال"],["openOperations","کارهای عملیاتی باز"],["lowStockItems","اقلام گدام با موجودی کم"],["pendingAppointments","نوبت‌های در انتظار"],["totalBeds","مجموع بسترها"],["occupiedBeds","بسترهای اشغال"],["pharmacyLowStock","ادویه با موجودی کم"],["expiredMedicines","ادویه منقضی"],["activeDoctorSchedules","برنامه‌های فعال داکتران"]];
       labels.forEach(([key,label])=>{const card=document.createElement("div");card.style.cssText="padding:10px;border:1px solid #e2ece7;border-radius:9px;background:#fbfdfc";
         const caption=document.createElement("small");caption.textContent=label;caption.style.cssText="display:block;font-size:10px;color:#71877f";
         const value=document.createElement("strong");value.textContent=data.summary[key]===null?"ثبت نشده":String(data.summary[key]);value.style.cssText="display:block;font-size:19px;margin-top:5px;color:#126f64";
