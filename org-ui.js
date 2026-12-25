@@ -558,7 +558,7 @@
     const detail=$("module-detail");if(!detail)return;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
-    if(currentUser?.role==="owner"||currentUser?.role==="general_manager"){
+    if(currentUser?.role==="owner"){
       const moduleName=card.dataset.module||"";
       if(moduleName.includes("پذیرش")){openPatientWorkspace("reception");return;}
       if(moduleName.includes("پرستاری")){openPatientWorkspace("nursing");return;}
