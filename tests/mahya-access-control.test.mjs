@@ -125,7 +125,8 @@ test("management overview API and dashboard use the same organization-scoped sum
   const expected = ["departments","activeUsers","departmentManagers","patients","openEncounters","pendingTasks","financeEntries","activeStaff","openOperations","lowStockItems","pendingAppointments","totalBeds","occupiedBeds","pharmacyLowStock","expiredMedicines","activeDoctorSchedules"];
   assert.ok(apiBlock.includes('if(!canManage)return fail("فقط مالک و مدیر عمومی می‌توانند گزارش کلی سازمان را ببینند."'));
   assert.ok(apiBlock.includes('WHERE organization_id=?'));
-  assert.ok(apiBlock.includes('return json({summary:'));
+  assert.ok(apiBlock.includes('report={summary:'));
+  assert.ok(apiBlock.includes('return json(report);'));
   for (const key of expected) {
     assert.ok(apiBlock.includes(key), "API summary is missing " + key);
     assert.ok(ui.includes('["' + key + '"'), "Dashboard is missing summary field " + key);
