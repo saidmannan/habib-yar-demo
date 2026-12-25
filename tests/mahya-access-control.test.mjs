@@ -503,3 +503,28 @@ test("organization AI chat stores encrypted content and encrypted rolling summar
   assert.match(migration, /RENAME COLUMN memory_summary TO memory_summary_ciphertext/);
   assert.match(organization, /const history=fullHistory\.slice\(-12\)/);
 });
+
+
+test("every reception intake requires a complaint and is stored with encrypted intake details", () => {
+  assert.match(patientApi, /path === "\/api\/org\/reception\/intakes" && method === "POST"/);
+  assert.match(patientApi, /session\.role !== "department_manager" \|\| code !== "reception"/);
+  assert.match(patientApi, /validText\(complaint, 3, 2000\)/);
+  assert.match(patientApi, /encryptPatientPayload\(intake,env,encryptionContext\(session,encounterId,"encounter_chief_complaint"\)\)/);
+  assert.match(patientApi, /await db\.batch\(\[[\s\S]*?INSERT INTO patients[\s\S]*?INSERT INTO patient_encounters/);
+});
+
+test("reception referral validates the selected doctor's current Kabul schedule and specialty", () => {
+  assert.match(patientApi, /timeZone:env\.ORG_TIME_ZONE\|\|"Asia\/Kabul"/);
+  assert.match(patientApi, /weekday=\? AND start_time<=\? AND end_time>\?/);
+  assert.match(patientApi, /schedule\.specialty !== intake\.suggestedSpecialty/);
+  assert.match(patientApi, /برنامه انتخاب‌شده اکنون فعال نیست/);
+});
+
+test("reception UI captures complaint, history, urgency and routes to the doctor's queue", () => {
+  assert.match(orgUi, /علت مراجعه را به زبان خود مریض ثبت کنید/);
+  assert.match(orgUi, /سابقه بیماری یا مراجعه قبلی/);
+  assert.match(orgUi, /حالت اضطراری/);
+  assert.match(orgUi, /\/api\/org\/reception\/intakes/);
+  assert.match(orgUi, /ارسال به صف عمومی داکتران/);
+  assert.match(orgUi, /داکتر ارجاع‌شده/);
+});

@@ -90,7 +90,7 @@ export async function handlePatientApi(request, env, session, helpers) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
-  if (!path.startsWith("/api/org/patients") && !path.startsWith("/api/org/encounters/") && !path.startsWith("/api/org/tasks") && !path.startsWith("/api/org/security/")) return null;
+  if (!path.startsWith("/api/org/patients") && !path.startsWith("/api/org/reception/") && !path.startsWith("/api/org/encounters/") && !path.startsWith("/api/org/tasks") && !path.startsWith("/api/org/security/")) return null;
 
   const { db, json, fail, bodyJson, validText, randomHex, audit } = helpers;
   if (path === "/api/org/security/health" && method === "GET") {
@@ -160,6 +160,42 @@ export async function handlePatientApi(request, env, session, helpers) {
     return json({ ok: true, grantId, expiresAt }, 201);
   }
 
+  if (path === "/api/org/reception/intakes" && method === "POST") {
+    if (session.role !== "department_manager" || code !== "reception") return fail("ثبت مراجعه فقط از بخش پذیرش مجاز است.", 403);
+    const body = await bodyJson(request);
+    const identity = { fullName: clean(body.fullName), nationalId: clean(body.nationalId), birthDate: clean(body.birthDate), sex: clean(body.sex), phone: clean(body.phone), guardianName: clean(body.guardianName) };
+    if (!validText(identity.fullName, 2, 160)) return fail("نام کامل مریض را وارد کنید.");
+    const complaint = clean(body.chiefComplaint);
+    if (!validText(complaint, 3, 2000)) return fail("علت مراجعه برای ثبت مراجعه الزامی است.");
+    const doctors = await db.prepare("SELECT id FROM departments WHERE organization_id=? AND code='doctors' AND active=1").bind(session.organization_id).first();
+    if (!doctors) return fail("بخش داکتران فعال نیست؛ ارجاع انجام نشد.", 503);
+    const intake = { text: complaint, onset: clean(body.onset).slice(0,240), symptoms: clean(body.symptoms).slice(0,1200), history: clean(body.history).slice(0,1200), allergies: clean(body.allergies).slice(0,600), medications: clean(body.medications).slice(0,600), urgency: ["routine","urgent","emergency"].includes(body.urgency) ? body.urgency : "routine", suggestedSpecialty: clean(body.suggestedSpecialty).slice(0,100), assignedDoctor: "", room: "", scheduleId: "" };
+    if (body.doctorScheduleId) {
+      await db.prepare("CREATE TABLE IF NOT EXISTS doctor_schedules (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,doctor_name TEXT NOT NULL,specialty TEXT,weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6),start_time TEXT NOT NULL,end_time TEXT NOT NULL,location TEXT,active INTEGER NOT NULL DEFAULT 1,created_by TEXT,created_at INTEGER NOT NULL)").run();
+      const clockParts = new Intl.DateTimeFormat("en-US",{timeZone:env.ORG_TIME_ZONE||"Asia/Kabul",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(now()));
+      const clock = Object.fromEntries(clockParts.map(part=>[part.type,part.value]));
+      const weekday = ({Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6})[clock.weekday];
+      const localTime = clock.hour + ":" + clock.minute;
+      const schedule = await db.prepare("SELECT id,doctor_name,specialty,location FROM doctor_schedules WHERE id=? AND organization_id=? AND active=1 AND weekday=? AND start_time<=? AND end_time>?").bind(String(body.doctorScheduleId),session.organization_id,weekday,localTime,localTime).first();
+      if (!schedule) return fail("برنامه انتخاب‌شده اکنون فعال نیست؛ داکتر دیگری را انتخاب کنید یا به صف داکتران بفرستید.",409);
+      if (intake.suggestedSpecialty && schedule.specialty !== intake.suggestedSpecialty) return fail("تخصص داکتر با تخصص پیشنهادی مطابقت ندارد.",409);
+      intake.assignedDoctor = schedule.doctor_name; intake.room = schedule.location || ""; intake.scheduleId = schedule.id;
+    }
+    const patientId=randomHex(16), encounterId=randomHex(16), createdAt=now();
+    const date=new Date(createdAt).toISOString().slice(0,10).replaceAll("-","");
+    const patientNumber="P-"+date+"-"+randomHex(3).toUpperCase(), encounterNumber="E-"+date+"-"+randomHex(3).toUpperCase();
+    const encryptedIdentity=await encryptPatientPayload(identity,env,encryptionContext(session,patientId,"patient_identity"));
+    const encryptedComplaint=await encryptPatientPayload(intake,env,encryptionContext(session,encounterId,"encounter_chief_complaint"));
+    const timeline=await timelineStatement(db,session,env,randomHex,patientId,encounterId,"reception_intake_created",doctors.id,{urgency:intake.urgency,suggestedSpecialty:intake.suggestedSpecialty,assignedDoctor:intake.assignedDoctor||null},"SELECT 1 FROM patient_encounters WHERE id=? AND organization_id=?",[encounterId,session.organization_id]);
+    await db.batch([
+      db.prepare("INSERT INTO patients (id,organization_id,patient_number,identity_ciphertext,encryption_key_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'active',?,?,?)").bind(patientId,session.organization_id,patientNumber,encryptedIdentity,Number(env.PATIENT_DATA_KEY_VERSION||1),session.user_id,createdAt,createdAt),
+      db.prepare("INSERT INTO patient_encounters (id,organization_id,patient_id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,created_by,assigned_department_id,attending_user_id) VALUES (?,?,?,?,?,'open',?,?,?,?,?,NULL)").bind(encounterId,session.organization_id,patientId,encounterNumber,intake.urgency==="emergency"?"emergency":"outpatient",encryptedComplaint,Number(env.PATIENT_DATA_KEY_VERSION||1),createdAt,session.user_id,doctors.id),
+      db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'encounter',?,?,?,? WHERE EXISTS (SELECT 1 FROM patient_encounters WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"reception_intake_created",encounterId,doctors.id,JSON.stringify({patientNumber,urgency:intake.urgency}),createdAt,encounterId,session.organization_id),
+      timeline
+    ]);
+    return json({ok:true,id:patientId,patientNumber,encounterId,encounterNumber,assignedDoctor:intake.assignedDoctor,room:intake.room,queued:!intake.assignedDoctor},201);
+  }
+
   const patientMatch = path.match(/^\/api\/org\/patients(?:\/([a-f0-9]{32}))?$/i);
   if (patientMatch && method === "POST" && !patientMatch[1]) {
     if (session.role !== "department_manager" || code !== "reception") {
@@ -221,12 +257,12 @@ export async function handlePatientApi(request, env, session, helpers) {
     if (!patient) return fail("پرونده مریض پیدا نشد.", 404);
     const granted = await hasGrant(db, session, patientId);
     const encounterRows = await db.prepare(
-      "SELECT id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,closed_at,assigned_department_id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND (?=1 OR assigned_department_id=? OR EXISTS (SELECT 1 FROM workflow_tasks wt WHERE wt.organization_id=patient_encounters.organization_id AND wt.encounter_id=patient_encounters.id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY opened_at DESC LIMIT 100"
-    ).bind(session.organization_id, patientId, granted || session.role === "owner" ? 1 : 0, session.department_id || "", session.department_id || "").all();
+      "SELECT id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,closed_at,assigned_department_id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND (?=1 OR assigned_department_id=? OR (?='reception' AND EXISTS (SELECT 1 FROM patients px WHERE px.id=patient_encounters.patient_id AND px.organization_id=patient_encounters.organization_id AND px.created_by=?)) OR EXISTS (SELECT 1 FROM workflow_tasks wt WHERE wt.organization_id=patient_encounters.organization_id AND wt.encounter_id=patient_encounters.id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY opened_at DESC LIMIT 100"
+    ).bind(session.organization_id, patientId, granted || session.role === "owner" ? 1 : 0, session.department_id || "", code, session.user_id, session.department_id || "").all();
     const encounters = [];
     for (const row of encounterRows.results || []) {
       let chiefComplaint = null;
-      if (row.chief_complaint_ciphertext && (granted || session.role === "owner" || row.assigned_department_id === session.department_id)) {
+      if (row.chief_complaint_ciphertext && (granted || session.role === "owner" || row.assigned_department_id === session.department_id || (code === "reception" && patient.created_by === session.user_id))) {
         chiefComplaint = await decryptPatientPayload(
           row.chief_complaint_ciphertext, env,
           encryptionContext(session, row.id, "encounter_chief_complaint")
@@ -266,7 +302,7 @@ export async function handlePatientApi(request, env, session, helpers) {
       targetDepartmentId = target.id;
     }
     const complaint = clean(body.chiefComplaint);
-    if (complaint.length > 2000) return fail("شرح مراجعه بیش از حد طولانی است.");
+    if (!validText(complaint, 3, 2000)) return fail("علت مراجعه برای ثبت هر مراجعه الزامی است.");
     const id = randomHex(16), createdAt = now();
     const encounterNumber = "E-" + new Date(createdAt).toISOString().slice(0, 10).replaceAll("-", "") + "-" + randomHex(3).toUpperCase();
     const encryptedComplaint = complaint

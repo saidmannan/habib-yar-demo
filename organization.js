@@ -775,13 +775,16 @@ export async function handleOrganizationRequest(request,env){
   }
   if(path.startsWith("/api/org/doctors/schedule")){
    const doctorsId=session.organization_id+":doctors";
-   if(!canManage&&!(session.role==="department_manager"&&session.department_id===doctorsId))return fail("دسترسی به برنامه داکتران مجاز نیست.",403);
+   const receptionRead=method==="GET"&&session.role==="department_manager"&&session.department_id===session.organization_id+":reception";
+   if(!canManage&&!receptionRead&&!(session.role==="department_manager"&&session.department_id===doctorsId))return fail("دسترسی به برنامه داکتران مجاز نیست.",403);
    await db.prepare("CREATE TABLE IF NOT EXISTS doctor_schedules (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,doctor_name TEXT NOT NULL,specialty TEXT,weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6),start_time TEXT NOT NULL,end_time TEXT NOT NULL,location TEXT,active INTEGER NOT NULL DEFAULT 1,created_by TEXT,created_at INTEGER NOT NULL)").run();
    await db.prepare("CREATE INDEX IF NOT EXISTS doctor_schedules_org_day ON doctor_schedules(organization_id,weekday,active)").run();
    if(path==="/api/org/doctors/schedule"&&method==="GET"){
     const rows=await db.prepare("SELECT id,doctor_name,specialty,weekday,start_time,end_time,location,active FROM doctor_schedules WHERE organization_id=? ORDER BY weekday,start_time,doctor_name").bind(session.organization_id).all();
     await audit(db,session.organization_id,session.user_id,"doctor_schedule_read","doctor_schedule",null,session.department_id,{count:(rows.results||[]).length});
-    return json({schedules:rows.results||[]});
+    const parts=new Intl.DateTimeFormat("en-US",{timeZone:env.ORG_TIME_ZONE||"Asia/Kabul",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
+    const clock=Object.fromEntries(parts.map(part=>[part.type,part.value]));
+    return json({schedules:rows.results||[],currentWeekday:({Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6})[clock.weekday],currentTime:clock.hour+":"+clock.minute});
    }
    if(path==="/api/org/doctors/schedule"&&method==="POST"){
     const b=await bodyJson(request),weekday=Number(b.weekday);

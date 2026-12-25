@@ -564,7 +564,7 @@
     const detail=$("module-detail");if(!detail)return;
     detail.replaceChildren();
     const heading=document.createElement("strong");heading.textContent="پرونده‌های مریضان";
-    const intro=document.createElement("p");intro.textContent="این محیط فقط برای آزمایش با اطلاعات ساختگی است؛ اطلاعات واقعی مریضان را وارد نکنید.";
+    const intro=document.createElement("p");intro.textContent="این محیط فقط برای آزمایش با اطلاعات ساختگی است؛ اطلاعات واقعی مریضان را وارد نکنید. علت مراجعه برای همه مراجعین الزامی است.";
     const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#9a5b18;margin:6px 0";
     const panel=document.createElement("div");panel.style.cssText="display:grid;gap:10px;margin-top:12px";
     detail.append(heading,intro,status,panel);
@@ -630,6 +630,12 @@
           const label=document.createElement("strong");label.textContent=encounter.encounterNumber+" · "+encounter.type+" · "+encounter.status;
           const complaint=document.createElement("p");complaint.textContent=encounter.chiefComplaint?.text||"شرح مراجعه ثبت نشده است.";
           box.append(label,complaint);
+          const intake=encounter.chiefComplaint||{};
+          const intakeFields=[["مدت مشکل",intake.onset],["علایم همراه",intake.symptoms],["سابقه",intake.history],["حساسیت‌ها",intake.allergies],["دواهای فعلی",intake.medications],["تخصص پیشنهادی",intake.suggestedSpecialty],["داکتر ارجاع‌شده",intake.assignedDoctor],["اتاق",intake.room],["اولویت",intake.urgency]];
+          intakeFields.filter(([,value])=>value).forEach(([labelText,value])=>{
+            const line=document.createElement("p");line.style.cssText="margin:0;font-size:11px;color:#526b63";
+            line.textContent=labelText+": "+value;box.append(line);
+          });
           const records=document.createElement("div");records.style.cssText="display:grid;gap:6px";
           const loadRecords=async()=>{
             try{
@@ -669,18 +675,55 @@
     };
     if(code==="reception"&&currentUser?.role==="department_manager"){
       const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+      const sectionTitle=document.createElement("strong");sectionTitle.textContent="ثبت مراجعه جدید و ارجاع به داکتر";
       const fullName=makeField("نام کامل مریض *"),phone=makeField("شماره تماس"),nationalId=makeField("شماره تذکره (اختیاری)"),birthDate=makeField("تاریخ تولد (اختیاری)");
-      const submit=makeButton("ثبت مریض و فرستادن به داکتران");submit.type="submit";
-      form.append(fullName,phone,nationalId,birthDate,submit);
-      form.addEventListener("submit",async event=>{
-        event.preventDefault();submit.disabled=true;status.textContent="در حال ثبت پرونده…";
+      const complaint=document.createElement("textarea");complaint.placeholder="علت مراجعه را به زبان خود مریض ثبت کنید *";complaint.required=true;complaint.rows=3;
+      const onset=makeField("از چه زمانی این مشکل شروع شده؟");
+      const symptoms=document.createElement("textarea");symptoms.placeholder="علایم همراه (اختیاری)";symptoms.rows=2;
+      const history=document.createElement("textarea");history.placeholder="سابقه بیماری یا مراجعه قبلی (اختیاری)";history.rows=2;
+      const allergies=makeField("حساسیت‌ها (در صورت نبودن بنویسید: ندارد)");
+      const medications=makeField("دواهای فعلی (اختیاری)");
+      const urgency=document.createElement("select");[["routine","عادی"],["urgent","عاجل"],["emergency","حالت اضطراری — ارزیابی فوری"]].forEach(([v,l])=>{const o=document.createElement("option");o.value=v;o.textContent=l;urgency.append(o);});
+      const specialty=document.createElement("select");
+      const specialties=["داخله عمومی","چشم","قلب و عروق","اطفال","نسایی و ولادی","اورتوپیدی","گوش، گلو و بینی","جلدی","اعصاب","جراحی عمومی","دندان‌پزشکی","روان‌پزشکی","نفرولوژی","رادیولوژی","لابراتوار","سایر"];
+      specialties.forEach(v=>{const o=document.createElement("option");o.value=v;o.textContent=v;specialty.append(o);});
+      const specialtyHint=document.createElement("small");specialtyHint.textContent="پیشنهاد تخصص فقط راهنمای اولیه است؛ تشخیص نهایی با داکتر است.";
+      const doctor=document.createElement("select");
+      const scheduleHint=document.createElement("small");scheduleHint.textContent="برنامه کاری ثبت‌شده را بررسی می‌کنیم؛ برنامه به‌تنهایی حضور فزیکی داکتر را ثابت نمی‌کند.";
+      const loadSchedules=async()=>{
         try{
-          const patient=await api("/api/org/patients",{method:"POST",body:JSON.stringify({fullName:fullName.value.trim(),phone:phone.value.trim(),nationalId:nationalId.value.trim(),birthDate:birthDate.value.trim()})});
-          await api("/api/org/patients/"+patient.id+"/encounters",{method:"POST",body:JSON.stringify({type:"outpatient",targetDepartmentCode:"doctors"})});
-          form.reset();status.textContent="پرونده ثبت و برای بخش داکتران فرستاده شد. شماره: "+patient.patientNumber;await refreshPatients();
+          const data=await api("/api/org/doctors/schedule");doctor.replaceChildren();
+          const none=document.createElement("option");none.value="";none.textContent="ارسال به صف عمومی داکتران";doctor.append(none);
+          const weekday=data.currentWeekday,clock=data.currentTime;
+          const matches=(data.schedules||[]).filter(x=>x.active&&x.weekday===weekday&&x.start_time<=clock&&x.end_time>clock&&x.specialty===specialty.value);
+          matches.forEach(x=>{const o=document.createElement("option");o.value=x.id;o.textContent=x.doctor_name+" · "+(x.location||"اتاق ثبت نشده");doctor.append(o);});
+          scheduleHint.textContent=matches.length?"داکتران دارای برنامه فعال این تخصص: "+matches.length:"در برنامه ثبت‌شده اکنون داکتر فعال این تخصص پیدا نشد؛ مراجعه به صف داکتران می‌رود.";
+        }catch(e){scheduleHint.textContent="برنامه داکتران دریافت نشد؛ مراجعه به صف عمومی فرستاده می‌شود.";}
+      };
+      const suggest=()=>{
+        const t=complaint.value.toLowerCase();
+        const rules=[[/چشم|دید|بینای|پلک/,"چشم"],[/قلب|سینه|تپش|نفس تنگ/,"قلب و عروق"],[/گوش|گلو|بینی|سینوس/,"گوش، گلو و بینی"],[/شکم|معده|روده|دل درد|بطنی/,"داخله عمومی"],[/تب|سرفه|گلو درد/,"داخله عمومی"],[/طفل|نوزاد|کودک/,"اطفال"],[/حاملگی|باردار|قاعدگی|رحم/,"نسایی و ولادی"],[/استخوان|مفصل|شکستگی|کمر/,"اورتوپیدی"]];
+        const found=rules.find(([p])=>p.test(t));if(found)specialty.value=found[1];loadSchedules();
+      };
+      complaint.addEventListener("input",suggest);specialty.addEventListener("change",loadSchedules);
+      const submit=makeButton("ثبت علت مراجعه و ارجاع");submit.type="submit";
+      form.append(sectionTitle,fullName,phone,nationalId,birthDate,complaint,onset,symptoms,history,allergies,medications,urgency,specialty,specialtyHint,doctor,scheduleHint,submit);
+      form.addEventListener("submit",async event=>{
+        event.preventDefault();if(!complaint.value.trim()){status.textContent="ثبت علت مراجعه الزامی است.";complaint.focus();return;}
+        submit.disabled=true;status.textContent="در حال ثبت پرونده و ارجاع…";
+        try{
+          const result=await api("/api/org/reception/intakes",{method:"POST",body:JSON.stringify({
+            fullName:fullName.value.trim(),phone:phone.value.trim(),nationalId:nationalId.value.trim(),birthDate:birthDate.value.trim(),
+            chiefComplaint:complaint.value.trim(),onset:onset.value.trim(),symptoms:symptoms.value.trim(),history:history.value.trim(),
+            allergies:allergies.value.trim(),medications:medications.value.trim(),urgency:urgency.value,
+            suggestedSpecialty:specialty.value,doctorScheduleId:doctor.value||null
+          })});
+          form.reset();await loadSchedules();
+          status.textContent="مراجعه ثبت شد · پرونده: "+result.patientNumber+" · "+(result.assignedDoctor?"ارجاع به "+result.assignedDoctor+"، "+(result.room||"اتاق ثبت‌شده"):"در صف داکتران قرار گرفت.");
+          await refreshPatients();
         }catch(e){status.textContent=e.message;}finally{submit.disabled=false;}
       });
-      panel.append(form);
+      panel.append(form);await loadSchedules();
     }
     if(code==="reception"){const appointments=makeButton("مدیریت نوبت‌های ملاقات");appointments.addEventListener("click",openAppointmentsWorkspace);panel.append(appointments);}
     const refresh=makeButton("تازه‌سازی فهرست");refresh.addEventListener("click",async()=>{await refreshPatients();await loadTasks();});
