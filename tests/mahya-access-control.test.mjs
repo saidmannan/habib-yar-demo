@@ -183,13 +183,13 @@ test("financial, stock, and appointment mutations commit their audit records ato
   for (const route of ['finance_account_created','finance_income_recorded','finance_expense_recorded','finance_invoice_created']) {
     assert.ok(finance.includes(route), 'missing atomic audit action: ' + route);
   }
-  assert.ok(finance.indexOf("INSERT INTO finance_accounts") < finance.indexOf("INSERT INTO audit_logs") && finance.indexOf("INSERT INTO audit_logs") < finance.indexOf("WHERE EXISTS (SELECT 1 FROM finance_accounts"));
+  assert.ok(finance.indexOf("INSERT INTO finance_accounts") < finance.indexOf("INSERT INTO audit_logs", finance.indexOf("INSERT INTO finance_accounts")) && finance.indexOf("INSERT INTO audit_logs", finance.indexOf("INSERT INTO finance_accounts")) < finance.indexOf("WHERE EXISTS (SELECT 1 FROM finance_accounts"));
   assert.ok(finance.indexOf("INSERT INTO finance_entries") < finance.indexOf("INSERT INTO audit_logs", finance.indexOf("INSERT INTO finance_entries")) && finance.indexOf("WHERE EXISTS (SELECT 1 FROM finance_entries") > finance.indexOf("INSERT INTO finance_entries"));
   assert.ok(finance.indexOf("INSERT INTO finance_invoices") < finance.indexOf("INSERT INTO audit_logs", finance.indexOf("INSERT INTO finance_invoices")) && finance.indexOf("WHERE EXISTS (SELECT 1 FROM finance_invoices") > finance.indexOf("INSERT INTO finance_invoices"));
 
-  assert.ok(pharmacy.indexOf("INSERT INTO pharmacy_items") < pharmacy.indexOf("INSERT INTO audit_logs") && pharmacy.indexOf("WHERE EXISTS (SELECT 1 FROM pharmacy_items") > pharmacy.indexOf("INSERT INTO pharmacy_items"));
+  assert.ok(pharmacy.indexOf("INSERT INTO pharmacy_items") < pharmacy.indexOf("INSERT INTO audit_logs", pharmacy.indexOf("INSERT INTO pharmacy_items")) && pharmacy.indexOf("WHERE EXISTS (SELECT 1 FROM pharmacy_items") > pharmacy.indexOf("INSERT INTO pharmacy_items"));
   const inventoryCreateStart = organization.indexOf('if(path==="/api/org/inventory"&&(method==="GET"||method==="POST"))');
   const inventoryCreateEnd = organization.indexOf('if(path==="/api/org/inventory/movements"&&method==="POST")', inventoryCreateStart);
   const inventoryCreate = organization.slice(inventoryCreateStart, inventoryCreateEnd);
-  assert.ok(inventoryCreate.indexOf("INSERT INTO inventory_items") < inventoryCreate.indexOf("INSERT INTO audit_logs") && inventoryCreate.indexOf("WHERE EXISTS (SELECT 1 FROM inventory_items") > inventoryCreate.indexOf("INSERT INTO inventory_items"));
+  assert.ok(inventoryCreate.indexOf("INSERT INTO inventory_items") < inventoryCreate.indexOf("INSERT INTO audit_logs", inventoryCreate.indexOf("INSERT INTO inventory_items")) && inventoryCreate.indexOf("WHERE EXISTS (SELECT 1 FROM inventory_items") > inventoryCreate.indexOf("INSERT INTO inventory_items"));
 });
