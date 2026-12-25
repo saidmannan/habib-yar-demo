@@ -440,7 +440,7 @@
     const taskTitle=document.createElement("strong");taskTitle.textContent=code==="doctors"?"درخواست‌های بین‌بخشی":"درخواست‌های رسیده به این بخش";
     const taskList=document.createElement("div");taskList.style.cssText="display:grid;gap:7px";taskPanel.append(taskTitle,taskList);
     const loadTasks=async()=>{
-      if(code==="reception")return;
+      if(code==="reception"||currentUser?.role==="owner")return;
       taskList.replaceChildren();
       try{
         const result=await api("/api/org/tasks");
@@ -532,7 +532,7 @@
         });
       }catch(e){status.textContent=e.message;}
     };
-    if(code==="reception"){
+    if(code==="reception"&&currentUser?.role==="department_manager"){
       const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
       const fullName=makeField("نام کامل مریض *"),phone=makeField("شماره تماس"),nationalId=makeField("شماره تذکره (اختیاری)"),birthDate=makeField("تاریخ تولد (اختیاری)");
       const submit=makeButton("ثبت مریض و فرستادن به داکتران");submit.type="submit";
@@ -548,9 +548,9 @@
       panel.append(form);
     }
     const refresh=makeButton("تازه‌سازی فهرست");refresh.addEventListener("click",async()=>{await refreshPatients();await loadTasks();});
-    if(code!=="reception")panel.append(taskPanel);
+    if(code!=="reception"&&currentUser?.role==="department_manager")panel.append(taskPanel);
     panel.append(refresh,list);
-    await refreshPatients();await loadTasks();
+    await refreshPatients();if(currentUser?.role==="department_manager")await loadTasks();
   }
 
   function showModule(card){
@@ -558,6 +558,13 @@
     const detail=$("module-detail");if(!detail)return;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
+    if(currentUser?.role==="owner"||currentUser?.role==="general_manager"){
+      const moduleName=card.dataset.module||"";
+      if(moduleName.includes("پذیرش")){openPatientWorkspace("reception");return;}
+      if(moduleName.includes("پرستاری")){openPatientWorkspace("nursing");return;}
+      if(moduleName.includes("لابراتوار")){openPatientWorkspace("laboratory");return;}
+      if(moduleName.includes("رادیولوژی")){openPatientWorkspace("radiology");return;}
+    }
     if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
     if(code==="wards"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("بسترها"))){openBedsWorkspace();return;}
     if(code==="pharmacy"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("دواخانه"))){openPharmacyWorkspace();return;}
