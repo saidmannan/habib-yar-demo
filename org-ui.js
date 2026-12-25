@@ -304,6 +304,40 @@
     await refresh();
   }
 
+
+  async function openAppointmentsWorkspace(){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent="نوبت‌دهی — ثبت و پیگیری ملاقات‌ها";
+    const intro=document.createElement("p");intro.textContent="برای ثبت نوبت، شماره پرونده موجود و نام داکتر را وارد کنید. فقط مریضانی قابل ثبت‌اند که بخش شما اجازه دسترسی به پرونده‌شان را داشته باشد.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
+    detail.append(title,intro,status);
+    if(currentUser?.role==="department_manager"){
+      const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+      const make=(placeholder,type="text")=>{const x=document.createElement("input");x.placeholder=placeholder;x.type=type;x.required=true;x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
+      const patient=make("شماره پرونده مریض"),doctor=make("نام داکتر"),date=make("تاریخ و ساعت ملاقات","datetime-local");
+      const save=document.createElement("button");save.type="submit";save.textContent="ثبت نوبت";save.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:9px;background:#18785f;color:white;font:inherit";
+      form.append(patient,doctor,date,save);detail.append(form);
+      form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/appointments",{method:"POST",body:JSON.stringify({patientNumber:patient.value.trim(),doctorName:doctor.value.trim(),scheduledAt:new Date(date.value).toISOString()})});form.reset();status.textContent="نوبت ثبت شد.";await refresh();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+    }
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";detail.append(list);
+    const labels={pending:"در انتظار تأیید",confirmed:"تأیید شده",completed:"تکمیل شده",cancelled:"لغو شده"};
+    const refresh=async()=>{try{const data=await api("/api/org/appointments");list.replaceChildren();
+      if(!data.appointments.length){const empty=document.createElement("small");empty.textContent="نوبتی ثبت نشده است.";list.append(empty);}
+      data.appointments.forEach(item=>{const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:9px;padding:10px;display:grid;gap:6px";
+        const heading=document.createElement("strong");heading.textContent="پرونده "+item.patient_number+" · "+item.doctor_name;heading.style.fontSize="12px";
+        const meta=document.createElement("small");meta.textContent=new Date(item.scheduled_at).toLocaleString()+" · "+labels[item.status];meta.style.cssText="font-size:10px;color:#71877f";
+        row.append(heading,meta);
+        if(currentUser?.role!=="department_manager"||["reception","doctors"].includes((currentUser.departmentId||"").split(":").pop())){
+          if(item.status==="pending"||item.status==="confirmed"){const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+            const options=item.status==="pending"?[["confirmed","تأیید نوبت"],["cancelled","لغو"]]:[["completed","تکمیل"],["cancelled","لغو"]];
+            options.forEach(([value,label])=>{const button=document.createElement("button");button.type="button";button.textContent=label;button.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";button.addEventListener("click",async()=>{button.disabled=true;try{await api("/api/org/appointments/"+item.id,{method:"PATCH",body:JSON.stringify({status:value})});await refresh();}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});actions.append(button);});row.append(actions);}
+        }
+        list.append(row);
+      });
+    }catch(e){status.textContent=e.message;}};
+    await refresh();
+  }
+
   async function openDoctorSchedule(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent="داکتران — برنامه حضور و ساعات ویزیت";
@@ -324,7 +358,8 @@
       });
     }catch(e){status.textContent=e.message;}};
     form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/doctors/schedule",{method:"POST",body:JSON.stringify({doctorName:doctor.value.trim(),specialty:specialty.value.trim(),weekday:Number(weekday.value),startTime:start.value,endTime:end.value,location:location.value.trim()})});form.reset();await refresh();status.textContent="برنامه ثبت شد.";}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
-    const patients=document.createElement("button");patients.type="button";patients.textContent="رفتن به گردش کار مریضان و درخواست‌ها";patients.style.cssText="border:0;border-radius:8px;padding:9px;background:#eaf3ef;color:#24594e;font:inherit;font-size:11px";patients.addEventListener("click",()=>openPatientWorkspace("doctors"));detail.append(patients);
+    const appointments=document.createElement("button");appointments.type="button";appointments.textContent="مدیریت نوبت‌های ملاقات";appointments.style.cssText="border:0;border-radius:8px;padding:9px;background:#eaf3ef;color:#24594e;font:inherit;font-size:11px";appointments.addEventListener("click",()=>openAppointmentsWorkspace());detail.append(appointments);
+        const patients=document.createElement("button");patients.type="button";patients.textContent="رفتن به گردش کار مریضان و درخواست‌ها";patients.style.cssText="border:0;border-radius:8px;padding:9px;background:#eaf3ef;color:#24594e;font:inherit;font-size:11px";patients.addEventListener("click",()=>openPatientWorkspace("doctors"));detail.append(patients);
     await refresh();
   }
 
@@ -566,6 +601,7 @@
       if(moduleName.includes("لابراتوار")){openPatientWorkspace("laboratory");return;}
       if(moduleName.includes("رادیولوژی")){openPatientWorkspace("radiology");return;}
     }
+    if((code==="reception"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("پذیرش")))){openAppointmentsWorkspace();return;}
     if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
     if(code==="wards"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("بسترها"))){openBedsWorkspace();return;}
     if(code==="pharmacy"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("دواخانه"))){openPharmacyWorkspace();return;}
