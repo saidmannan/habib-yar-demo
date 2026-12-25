@@ -387,16 +387,37 @@
   async function openAppointmentsWorkspace(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent="نوبت‌دهی — ثبت و پیگیری ملاقات‌ها";
-    const intro=document.createElement("p");intro.textContent="برای ثبت نوبت، شماره پرونده موجود و نام داکتر را وارد کنید. فقط مریضانی قابل ثبت‌اند که بخش شما اجازه دسترسی به پرونده‌شان را داشته باشد.";
+    const intro=document.createElement("p");intro.textContent="مریض را از فهرست پرونده‌های قابل دسترس انتخاب کنید؛ شماره پرونده به‌صورت خودکار درج می‌شود. اگر مریض در فهرست نیست، ابتدا پرونده او را در پذیرش ثبت کنید.";
     const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
-    detail.append(title,intro,status);
+    const back=document.createElement("button");back.type="button";back.textContent="← بازگشت به بخش قبلی";back.style.cssText="justify-self:start;border:1px solid #dce8e4;border-radius:8px;padding:8px 11px;background:#f4f8f6;color:#24594e;font:inherit;font-size:11px";
+    back.addEventListener("click",()=>{const dept=(currentUser?.departmentId||"").split(":").pop();if(dept==="doctors")openDoctorSchedule();else openPatientWorkspace("reception");});
+    detail.append(back,title,intro,status);
     if(currentUser?.role==="department_manager"){
-      const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
-      const make=(placeholder,type="text")=>{const x=document.createElement("input");x.placeholder=placeholder;x.type=type;x.required=true;x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
-      const patient=make("شماره پرونده مریض"),doctor=make("نام داکتر"),date=make("تاریخ و ساعت ملاقات","datetime-local");
-      const save=document.createElement("button");save.type="submit";save.textContent="ثبت نوبت";save.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:9px;background:#18785f;color:white;font:inherit";
-      form.append(patient,doctor,date,save);detail.append(form);
-      form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/appointments",{method:"POST",body:JSON.stringify({patientNumber:patient.value.trim(),doctorName:doctor.value.trim(),scheduledAt:new Date(date.value).toISOString()})});form.reset();status.textContent="نوبت ثبت شد.";await refresh();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+      const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+      const patientLabel=document.createElement("label");patientLabel.textContent="انتخاب مریض و شماره پرونده *";patientLabel.style.cssText="font-size:11px;font-weight:600";
+      const patient=document.createElement("select");patient.required=true;patient.style.cssText="width:100%;min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
+      const loading=document.createElement("option");loading.value="";loading.textContent="در حال دریافت فهرست پرونده‌ها…";patient.append(loading);
+      patientLabel.append(patient);
+      const patientNumberHint=document.createElement("small");patientNumberHint.textContent="پس از انتخاب نام، شماره پرونده خودکار انتخاب می‌شود.";
+      const doctor=document.createElement("input");doctor.placeholder="نام داکتر";doctor.required=true;doctor.style.cssText="width:100%;min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
+      const date=document.createElement("input");date.type="datetime-local";date.required=true;date.style.cssText=doctor.style.cssText;
+      const save=document.createElement("button");save.type="submit";save.textContent="ثبت نوبت";save.style.cssText="border:0;border-radius:8px;padding:10px;background:#18785f;color:white;font:inherit";
+      form.append(patientLabel,patientNumberHint,doctor,date,save);detail.append(form);
+      const loadPatients=async()=>{
+        try{
+          const data=await api("/api/org/patients");patient.replaceChildren();
+          const choose=document.createElement("option");choose.value="";choose.textContent="نام مریض را انتخاب کنید";patient.append(choose);
+          (data.patients||[]).forEach(p=>{
+            const option=document.createElement("option");option.value=p.patientNumber;
+            option.textContent=(p.fullName||"بدون نام")+" — "+p.patientNumber;patient.append(option);
+          });
+          if(!(data.patients||[]).length){const empty=document.createElement("option");empty.value="";empty.textContent="پرونده قابل انتخاب وجود ندارد";patient.append(empty);}
+          patientNumberHint.textContent=(data.patients||[]).length?"شماره پرونده انتخاب‌شده: "+(patient.value||"هنوز انتخاب نشده"):"ابتدا مریض را در بخش پذیرش ثبت کنید.";
+          patient.addEventListener("change",()=>{patientNumberHint.textContent="شماره پرونده انتخاب‌شده: "+(patient.value||"هنوز انتخاب نشده");});
+        }catch(e){patient.replaceChildren();const error=document.createElement("option");error.value="";error.textContent="فهرست پرونده‌ها دریافت نشد";patient.append(error);status.textContent=e.message;}
+      };
+      await loadPatients();
+      form.addEventListener("submit",async event=>{event.preventDefault();if(!patient.value){status.textContent="لطفاً مریض را از فهرست انتخاب کنید.";return;}save.disabled=true;try{await api("/api/org/appointments",{method:"POST",body:JSON.stringify({patientNumber:patient.value,doctorName:doctor.value.trim(),scheduledAt:new Date(date.value).toISOString()})});form.reset();patientNumberHint.textContent="پس از انتخاب نام، شماره پرونده خودکار انتخاب می‌شود.";status.textContent="نوبت ثبت شد.";await refresh();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
     }
     const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";detail.append(list);
     const labels={pending:"در انتظار تأیید",confirmed:"تأیید شده",completed:"تکمیل شده",cancelled:"لغو شده"};

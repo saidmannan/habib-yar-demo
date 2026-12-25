@@ -533,3 +533,11 @@ test("urgent intake warns reception to bypass routine waiting and shows next sch
   assert.match(orgUi, /ثبت در سیستم جایگزین رسیدگی فوری نیست/);
   assert.match(orgUi, /نزدیک‌ترین برنامه بعدی/);
 });
+
+
+test("appointment UI selects an accessible patient record and provides an explicit back control", () => {
+  assert.match(orgUi, /api\("\/api\/org\/patients"\)/);
+  assert.match(orgUi, /انتخاب مریض و شماره پرونده/);
+  assert.match(orgUi, /شماره پرونده خودکار انتخاب می‌شود/);
+  assert.match(orgUi, /بازگشت به بخش قبلی/);
+});
