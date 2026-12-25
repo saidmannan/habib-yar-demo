@@ -2,6 +2,12 @@ name: Apply MAHYA test D1 migrations
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/organization-accounts-rbac
+    paths:
+      - 'migrations/**'
+      - '.github/workflows/mahya-test-migration.yml'
 
 permissions:
   contents: read
