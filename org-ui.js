@@ -3,12 +3,18 @@
   const form = $("org-login-form"), loginPanel=$("organization-login"), orgView=$("organization-view");
   const loginMessage=$("org-login-message"), loginButton=$("org-login-submit");
   let currentUser=null;
-  let chatCard=null;
+  let chatCard=null, chatCardHomeParent=null, chatCardHomeNext=null;
+  function hideChatCard(){if(!chatCard)return;chatCard.hidden=true;chatCard.style.setProperty("display","none","important");}
+  function showChatCard(){if(!chatCard)return;chatCard.hidden=false;chatCard.style.removeProperty("display");}
   function setupChatModule(){
     const grid=orgView.querySelector(".org-grid");
     if(!grid)return;
-    chatCard=chatCard||document.querySelector("#public-view .chat-card")||document.querySelector(".chat-card");
+    const cards=[...document.querySelectorAll("#public-view .chat-card, #organization-view .chat-card, .chat-card")];
+    chatCard=chatCard||cards[0]||null;
     if(!chatCard)return;
+    if(!chatCardHomeParent){chatCardHomeParent=chatCard.parentNode;chatCardHomeNext=chatCard.nextSibling;}
+    cards.forEach(card=>{if(card!==chatCard)card.remove();});
+    hideChatCard();
     const chatModules=[...grid.querySelectorAll('[data-module="چت با هوش مصنوعی"]')];
     let chatModule=chatModules.shift();
     chatModules.forEach(card=>card.remove());
@@ -17,7 +23,7 @@
       chatModule.innerHTML="<span>✧</span><strong>چت با هوش مصنوعی</strong><small>گفتگو و دریافت راهنمایی هوشمند</small>";
       grid.prepend(chatModule);
     }
-    chatCard.hidden=true;
+    hideChatCard();
   }
   const departmentNames={finance:"مالی و حسابداری",information:"معلومات",pharmacy:"دواخانه",logistics:"گدام و تدارکات",hr:"منابع بشری و کارمندان",laboratory:"لابراتوار",radiology:"رادیولوژی و تصویربرداری",reception:"پذیرش و ثبت مراجعین",nursing:"پرستاری و مراقبت",wards:"بسترها و اتاق‌های مریضان",doctors:"داکتران و نوبت‌دهی",equipment:"تجهیزات و تأسیسات",general_services:"خدمات عمومی و تنظیف",public_relations:"خدمات و روابط عمومی"};
   async function api(path,options={}){
@@ -711,7 +717,7 @@
     const heading=orgView.querySelector(".org-heading");if(heading)heading.hidden=false;
     const notice=orgView.querySelector(".org-notice");if(notice)notice.hidden=false;
     const admin=$("org-user-admin");if(admin)admin.hidden=false;
-    if(chatCard)chatCard.hidden=true;
+    if(chatCard)hideChatCard();
     orgView.querySelectorAll(".org-module").forEach(item=>item.classList.remove("selected"));
   }
   async function showModule(card){
@@ -722,10 +728,10 @@
       setupChatModule();detail.replaceChildren();
       const heading=document.createElement("strong");heading.textContent="چت با هوش مصنوعی";
       const intro=document.createElement("p");intro.textContent="برای گفتگو با دستیار هوشمند پیام خود را بنویسید.";
-      detail.append(heading,intro);if(chatCard){chatCard.hidden=false;detail.append(chatCard);}
+      detail.append(heading,intro);if(chatCard){showChatCard();detail.append(chatCard);}
       addModuleBackButton();return;
     }
-    if(chatCard)chatCard.hidden=true;
+    if(chatCard)hideChatCard();
     if((card.dataset.module||"").includes("گدام")){await openInventory();addModuleBackButton();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
     if(currentUser?.role==="general_manager"&&(card.dataset.module||"").includes("پذیرش")){await openAppointmentsWorkspace();addModuleBackButton();return;}
@@ -773,7 +779,7 @@
   if(logout)logout.addEventListener("click",async event=>{
     event.preventDefault();event.stopImmediatePropagation();
     try{if(currentUser)await api("/api/org/logout",{method:"POST",body:"{}"});else await fetch("/api/management/logout",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});}catch(_){}
-    currentUser=null;if(chatCard){chatCard.hidden=false;$("public-view").append(chatCard);}orgView.hidden=true;$("public-view").hidden=false;
+    currentUser=null;if(chatCard){if(chatCardHomeParent)chatCardHomeParent.insertBefore(chatCard,chatCardHomeNext&&chatCardHomeNext.parentNode===chatCardHomeParent?chatCardHomeNext:null);showChatCard();}orgView.hidden=true;$("public-view").hidden=false;
   },true);
   refresh().then(ok=>{if(!ok)fetch("/api/management/session",{credentials:"same-origin",cache:"no-store"}).then(r=>r.json()).then(s=>{if(s.authenticated){orgView.hidden=false;$("public-view").hidden=true;}}).catch(()=>{});});
 })();
