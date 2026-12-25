@@ -406,9 +406,11 @@ export async function handleOrganizationRequest(request,env){
     const b=await bodyJson(request),name=String(b.name||"").trim(),currency=b.currency;
     if(!validText(name,2,80)||!["AFN","USD"].includes(currency))return fail("نام حساب و واحد پول معتبر را وارد کنید.");
     const id=randomHex(16),createdAt=Date.now();
-    try{await db.prepare("INSERT INTO finance_accounts (id,organization_id,name,currency,active,created_by,created_at) VALUES (?,?,?, ?,1,?,?)").bind(id,session.organization_id,name,currency,session.user_id,createdAt).run();}
+    try{await db.batch([
+     db.prepare("INSERT INTO finance_accounts (id,organization_id,name,currency,active,created_by,created_at) VALUES (?,?,?, ?,1,?,?)").bind(id,session.organization_id,name,currency,session.user_id,createdAt),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'finance_account',?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_accounts WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"finance_account_created",id,session.department_id,JSON.stringify({currency}),createdAt,id,session.organization_id)
+    ]);}
     catch(e){if(String(e).includes("UNIQUE"))return fail("این حساب با همین واحد پول قبلاً ساخته شده است.",409);throw e;}
-    await audit(db,session.organization_id,session.user_id,"finance_account_created","finance_account",id,session.department_id,{currency});
     return json({ok:true,id},201);
    }
    if(path==="/api/org/finance/entries"&&method==="GET"){
@@ -427,8 +429,10 @@ export async function handleOrganizationRequest(request,env){
     if(b.reference!==undefined&&!validText(b.reference,1,100))return fail("شماره مرجع معتبر نیست.");
     if(b.description!==undefined&&(!validText(b.description,1,500)))return fail("توضیحات معتبر نیست.");
     const id=randomHex(16),createdAt=Date.now(),minor=Math.round(amount*100);
-    await db.prepare("INSERT INTO finance_entries (id,organization_id,account_id,entry_type,category,amount_minor,currency,reference,description,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,account.id,type,category,minor,currency,b.reference?b.reference.trim():null,b.description?b.description.trim():null,session.user_id,createdAt).run();
-    await audit(db,session.organization_id,session.user_id,type==="income"?"finance_income_recorded":"finance_expense_recorded","finance_entry",id,session.department_id,{amountMinor:minor,currency,category});
+    await db.batch([
+     db.prepare("INSERT INTO finance_entries (id,organization_id,account_id,entry_type,category,amount_minor,currency,reference,description,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,account.id,type,category,minor,currency,b.reference?b.reference.trim():null,b.description?b.description.trim():null,session.user_id,createdAt),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_entries WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,type==="income"?"finance_income_recorded":"finance_expense_recorded","finance_entry",id,session.department_id,JSON.stringify({amountMinor:minor,currency,category}),createdAt,id,session.organization_id)
+    ]);
     return json({ok:true,id},201);
    }
 
@@ -443,9 +447,11 @@ export async function handleOrganizationRequest(request,env){
     let patientId=null;
     if(b.patientNumber){const patient=await db.prepare("SELECT id FROM patients WHERE organization_id=? AND patient_number=?").bind(session.organization_id,String(b.patientNumber).trim()).first();if(!patient)return fail("شماره پرونده مریض پیدا نشد.",404);patientId=patient.id;}
     const id=randomHex(16),now=Date.now(),invoiceNumber=validText(b.invoiceNumber,2,50)?b.invoiceNumber.trim():"INV-"+new Date(now).toISOString().slice(0,10).replaceAll("-","")+"-"+randomHex(3).toUpperCase();
-    try{await db.prepare("INSERT INTO finance_invoices (id,organization_id,invoice_number,patient_id,category,total_minor,currency,status,created_by,created_at) VALUES (?,?,?,?,?,?,?,'pending',?,?)").bind(id,session.organization_id,invoiceNumber,patientId,category,Math.round(amount*100),currency,session.user_id,now).run();}
+    try{await db.batch([
+     db.prepare("INSERT INTO finance_invoices (id,organization_id,invoice_number,patient_id,category,total_minor,currency,status,created_by,created_at) VALUES (?,?,?,?,?,?,?,'pending',?,?)").bind(id,session.organization_id,invoiceNumber,patientId,category,Math.round(amount*100),currency,session.user_id,now),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'finance_invoice',?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_invoices WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"finance_invoice_created",id,session.department_id,JSON.stringify({currency,amountMinor:Math.round(amount*100)}),now,id,session.organization_id)
+    ]);}
     catch(e){if(String(e).includes("UNIQUE"))return fail("شماره فاکتور قبلاً استفاده شده است.",409);throw e;}
-    await audit(db,session.organization_id,session.user_id,"finance_invoice_created","finance_invoice",id,session.department_id,{currency,amountMinor:Math.round(amount*100)});
     return json({ok:true,id,invoiceNumber},201);
    }
    const invoicePayment=path.match(/^\/api\/org\/finance\/invoices\/([a-f0-9]{32})\/payments$/i);
@@ -524,8 +530,8 @@ export async function handleOrganizationRequest(request,env){
     const id=randomHex(16),now=Date.now();
     const statements=[db.prepare("INSERT INTO pharmacy_items (id,organization_id,department_id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,pharmacyId,b.name.trim(),validText(b.form,1,80)?b.form.trim():null,b.unit.trim(),validText(b.batchNumber,1,80)?b.batchNumber.trim():null,b.expiryDate||null,quantity,minimum,session.user_id,now,now)];
     if(quantity>0)statements.push(db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now));
+    statements.push(db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'pharmacy_item',?,?,?,? WHERE EXISTS (SELECT 1 FROM pharmacy_items WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"pharmacy_item_created",id,pharmacyId,null,now,id,session.organization_id));
     await db.batch(statements);
-    await audit(db,session.organization_id,session.user_id,"pharmacy_item_created","pharmacy_item",id,pharmacyId);
     return json({ok:true,id},201);
    }
    const movement=path.match(/^\/api\/org\/pharmacy\/items\/([a-f0-9]{32})\/movements$/i);
@@ -649,9 +655,9 @@ export async function handleOrganizationRequest(request,env){
    try{
     const statements=[db.prepare("INSERT INTO inventory_items (id,organization_id,department_id,sku,name,unit,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,logisticsId,validText(b.sku,1,50)?b.sku.trim():null,b.name.trim(),b.unit.trim(),quantity,minimum,session.user_id,now,now)];
     if(quantity>0)statements.push(db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now));
+    statements.push(db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'inventory_item',?,?,?,?,? WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"inventory_item_created",id,logisticsId,JSON.stringify({name:b.name.trim()}),now,id,session.organization_id));
     await db.batch(statements);
    }catch(e){if(String(e).includes("UNIQUE"))return fail("این کود قبلاً ثبت شده است.",409);throw e;}
-   await audit(db,session.organization_id,session.user_id,"inventory_item_created","inventory_item",id,logisticsId,{name:b.name.trim()});
    return json({ok:true,id},201);
   }
   if(path==="/api/org/inventory/movements"&&method==="POST"){
