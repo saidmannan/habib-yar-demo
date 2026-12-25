@@ -451,7 +451,7 @@ test("inventory movement history joins items within the same organization", () =
 test("public chat remains nested inside its public-view and chat-card containers", () => {
   const marker = "const INDEX_HTML = ";
   const start = worker.indexOf(marker);
-  const end = worker.indexOf(";\\nconst STYLES_CSS", start + marker.length);
+  const end = worker.indexOf(";\nconst STYLES_CSS", start + marker.length);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const html = JSON.parse(worker.slice(start + marker.length, end));
