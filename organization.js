@@ -421,14 +421,13 @@ export async function handleOrganizationRequest(request,env){
     if(!["in","out"].includes(b.type)||!Number.isFinite(amount)||amount<=0||amount>10000000)return fail("نوع و مقدار گردش دوا معتبر نیست.");
     const item=await db.prepare("SELECT id,quantity FROM pharmacy_items WHERE id=? AND organization_id=? AND department_id=? AND active=1").bind(movement[1],session.organization_id,pharmacyId).first();
     if(!item)return fail("قلم دوا پیدا نشد.",404);
-    if(b.type==="out"&&Number(item.quantity)<amount)return fail("موجودی دوا کافی نیست.",409);
-    const next=b.type==="in"?Number(item.quantity)+amount:Number(item.quantity)-amount,now=Date.now();
-    await db.batch([
-     db.prepare("UPDATE pharmacy_items SET quantity=?,updated_at=? WHERE id=? AND organization_id=?").bind(next,now,item.id,session.organization_id),
-     db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now)
-    ]);
+    const now=Date.now();
+    const updated=await db.prepare("UPDATE pharmacy_items SET quantity=CASE WHEN ?='in' THEN quantity+? ELSE quantity-? END,updated_at=? WHERE id=? AND organization_id=? AND department_id=? AND active=1 AND (?='in' OR quantity>=?)").bind(b.type,amount,amount,now,item.id,session.organization_id,pharmacyId,b.type,amount).run();
+    if(!updated.meta?.changes)return fail("موجودی دوا تغییر کرده یا برای خروج کافی نیست؛ فهرست را تازه کنید.",409);
+    const current=await db.prepare("SELECT quantity FROM pharmacy_items WHERE id=? AND organization_id=?").bind(item.id,session.organization_id).first();
+    await db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now).run();
     await audit(db,session.organization_id,session.user_id,"pharmacy_stock_"+b.type,"pharmacy_item",item.id,pharmacyId,{quantity:amount});
-    return json({ok:true,quantity:next});
+    return json({ok:true,quantity:Number(current?.quantity||0)});
    }
    return fail("مسیر دواخانه پیدا نشد.",404);
   }
@@ -531,14 +530,13 @@ export async function handleOrganizationRequest(request,env){
    if(!validText(b.itemId,1,80)||!["in","out"].includes(b.type)||!Number.isFinite(amount)||amount<=0||amount>100000000)return fail("جنس، نوع گردش و مقدار معتبر را وارد کنید.");
    const item=await db.prepare("SELECT id,quantity,name FROM inventory_items WHERE id=? AND organization_id=? AND department_id=? AND active=1").bind(b.itemId,session.organization_id,logisticsId).first();
    if(!item)return fail("جنس پیدا نشد.",404);
-   if(b.type==="out"&&Number(item.quantity)<amount)return fail("موجودی کافی نیست؛ مقدار خروج از موجودی فعلی بیشتر است.",409);
-   const next=b.type==="in"?Number(item.quantity)+amount:Number(item.quantity)-amount,now=Date.now();
-   await db.batch([
-    db.prepare("UPDATE inventory_items SET quantity=?,updated_at=? WHERE id=? AND organization_id=?").bind(next,now,item.id,session.organization_id),
-    db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now)
-   ]);
+   const now=Date.now();
+   const updated=await db.prepare("UPDATE inventory_items SET quantity=CASE WHEN ?='in' THEN quantity+? ELSE quantity-? END,updated_at=? WHERE id=? AND organization_id=? AND department_id=? AND active=1 AND (?='in' OR quantity>=?)").bind(b.type,amount,amount,now,item.id,session.organization_id,logisticsId,b.type,amount).run();
+   if(!updated.meta?.changes)return fail("موجودی تغییر کرده یا برای خروج کافی نیست؛ فهرست را تازه کنید.",409);
+   const current=await db.prepare("SELECT quantity FROM inventory_items WHERE id=? AND organization_id=?").bind(item.id,session.organization_id).first();
+   await db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now).run();
    await audit(db,session.organization_id,session.user_id,b.type==="in"?"inventory_stock_in":"inventory_stock_out","inventory_item",item.id,logisticsId,{quantity:amount});
-   return json({ok:true,quantity:next});
+   return json({ok:true,quantity:Number(current?.quantity||0)});
   }
 
   return fail("مسیر درخواستی سازمانی پیدا نشد.",404);
