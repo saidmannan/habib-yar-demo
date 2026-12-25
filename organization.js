@@ -264,6 +264,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE INDEX IF NOT EXISTS hr_leaves_org_status ON hr_leave_requests(organization_id,status,start_date)").run();
    if(path==="/api/org/hr/attendance"&&method==="GET"){
     const rows=await db.prepare("SELECT id,staff_id,work_date,status,note,created_at FROM hr_attendance WHERE organization_id=? ORDER BY work_date DESC,created_at DESC LIMIT 300").bind(session.organization_id).all();
+    await audit(db,session.organization_id,session.user_id,"hr_attendance_list_read","hr_attendance",null,session.department_id,{count:(rows.results||[]).length});
     return json({attendance:rows.results||[]});
    }
    if(path==="/api/org/hr/attendance"&&method==="POST"){
@@ -279,6 +280,7 @@ export async function handleOrganizationRequest(request,env){
    }
    if(path==="/api/org/hr/leaves"&&method==="GET"){
     const rows=await db.prepare("SELECT id,staff_id,start_date,end_date,reason,status,created_at,updated_at FROM hr_leave_requests WHERE organization_id=? ORDER BY created_at DESC LIMIT 200").bind(session.organization_id).all();
+    await audit(db,session.organization_id,session.user_id,"hr_leave_list_read","hr_leave",null,session.department_id,{count:(rows.results||[]).length});
     return json({leaves:rows.results||[]});
    }
    if(path==="/api/org/hr/leaves"&&method==="POST"){
@@ -348,6 +350,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE INDEX IF NOT EXISTS org_operation_records_lookup ON organization_operation_records(organization_id,module_code,status,updated_at DESC)").run();
    if(method==="GET"){
     const rows=await db.prepare("SELECT id,module_code,title,details,status,metadata_json,created_at,updated_at FROM organization_operation_records WHERE organization_id=? AND module_code=? ORDER BY updated_at DESC LIMIT 200").bind(session.organization_id,moduleCode).all();
+    await audit(db,session.organization_id,session.user_id,"operations_register_read","organization_record",null,session.department_id,{moduleCode,count:(rows.results||[]).length});
     return json({records:(rows.results||[]).map(row=>({...row,metadata:row.metadata_json?JSON.parse(row.metadata_json):{}}))});
    }
    if(method==="POST"){
@@ -391,6 +394,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE INDEX IF NOT EXISTS finance_invoices_org_date ON finance_invoices(organization_id,created_at DESC)").run();
    if(path==="/api/org/finance/accounts"&&method==="GET"){
     const accounts=await db.prepare("SELECT a.id,a.name,a.currency,a.active,a.created_at,COALESCE(SUM(CASE WHEN e.entry_type='income' THEN e.amount_minor WHEN e.entry_type='expense' THEN -e.amount_minor ELSE 0 END),0) AS balance_minor FROM finance_accounts a LEFT JOIN finance_entries e ON e.account_id=a.id AND e.organization_id=a.organization_id WHERE a.organization_id=? GROUP BY a.id ORDER BY a.name").bind(session.organization_id).all();
+    await audit(db,session.organization_id,session.user_id,"finance_accounts_read","finance_account",null,session.department_id,{count:(accounts.results||[]).length});
     return json({accounts:accounts.results||[]});
    }
    if(path==="/api/org/finance/accounts"&&method==="POST"){
@@ -405,6 +409,7 @@ export async function handleOrganizationRequest(request,env){
    if(path==="/api/org/finance/entries"&&method==="GET"){
     const rows=await db.prepare("SELECT e.id,e.account_id,a.name AS account_name,e.entry_type,e.category,e.amount_minor,e.currency,e.reference,e.description,e.created_at FROM finance_entries e JOIN finance_accounts a ON a.id=e.account_id AND a.organization_id=e.organization_id WHERE e.organization_id=? ORDER BY e.created_at DESC LIMIT 100").bind(session.organization_id).all();
     const totals=await db.prepare("SELECT currency,SUM(CASE WHEN entry_type='income' THEN amount_minor ELSE 0 END) AS income_minor,SUM(CASE WHEN entry_type='expense' THEN amount_minor ELSE 0 END) AS expense_minor FROM finance_entries WHERE organization_id=? GROUP BY currency").bind(session.organization_id).all();
+    await audit(db,session.organization_id,session.user_id,"finance_ledger_read","finance_entry",null,session.department_id,{count:(rows.results||[]).length});
     return json({entries:rows.results||[],totals:totals.results||[]});
    }
    if(path==="/api/org/finance/entries"&&method==="POST"){
@@ -424,6 +429,7 @@ export async function handleOrganizationRequest(request,env){
 
    if(path==="/api/org/finance/invoices"&&method==="GET"){
     const rows=await db.prepare("SELECT i.id,i.invoice_number,i.patient_id,i.category,i.total_minor,i.currency,i.status,i.created_at,COALESCE(SUM(p.amount_minor),0) AS paid_minor FROM finance_invoices i LEFT JOIN finance_payments p ON p.invoice_id=i.id AND p.organization_id=i.organization_id WHERE i.organization_id=? GROUP BY i.id ORDER BY i.created_at DESC LIMIT 200").bind(session.organization_id).all();
+    await audit(db,session.organization_id,session.user_id,"finance_invoices_read","finance_invoice",null,session.department_id,{count:(rows.results||[]).length});
     return json({invoices:rows.results||[]});
    }
    if(path==="/api/org/finance/invoices"&&method==="POST"){
@@ -471,6 +477,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE INDEX IF NOT EXISTS ward_beds_org_status ON ward_beds(organization_id,status,ward_name)").run();
    if(path==="/api/org/wards/beds"&&method==="GET"){
     const rows=await db.prepare("SELECT id,ward_name,room_number,bed_number,bed_type,status,notes,created_at,updated_at FROM ward_beds WHERE organization_id=? ORDER BY ward_name,room_number,bed_number").bind(session.organization_id).all();
+    await audit(db,session.organization_id,session.user_id,"ward_beds_list_read","ward_bed",null,session.department_id,{count:(rows.results||[]).length});
     return json({beds:rows.results||[]});
    }
    if(path==="/api/org/wards/beds"&&method==="POST"){
@@ -502,6 +509,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE TABLE IF NOT EXISTS pharmacy_movements (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,item_id TEXT NOT NULL,movement_type TEXT NOT NULL CHECK(movement_type IN ('opening','in','out','adjustment')),quantity REAL NOT NULL,note TEXT,actor_user_id TEXT,created_at INTEGER NOT NULL)").run();
    if(path==="/api/org/pharmacy/items"&&method==="GET"){
     const rows=await db.prepare("SELECT id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,updated_at FROM pharmacy_items WHERE organization_id=? AND department_id=? ORDER BY name,expiry_date").bind(session.organization_id,pharmacyId).all();
+    await audit(db,session.organization_id,session.user_id,"pharmacy_inventory_read","pharmacy_item",null,session.department_id,{count:(rows.results||[]).length});
     return json({items:rows.results||[]});
    }
    if(path==="/api/org/pharmacy/items"&&method==="POST"){
@@ -539,6 +547,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE INDEX IF NOT EXISTS doctor_appointments_org_date ON doctor_appointments(organization_id,scheduled_at,status)").run();
    if(path==="/api/org/appointments"&&method==="GET"){
     const rows=await db.prepare("SELECT a.id,a.patient_id,p.patient_number,a.doctor_name,a.scheduled_at,a.status,a.created_at FROM doctor_appointments a JOIN patients p ON p.id=a.patient_id AND p.organization_id=a.organization_id WHERE a.organization_id=? AND (?=1 OR EXISTS(SELECT 1 FROM patients px WHERE px.id=a.patient_id AND px.organization_id=a.organization_id AND ((?='reception' AND px.created_by=?) OR EXISTS(SELECT 1 FROM patient_encounters e WHERE e.organization_id=a.organization_id AND e.patient_id=a.patient_id AND e.assigned_department_id=?) OR EXISTS(SELECT 1 FROM patient_access_grants g WHERE g.organization_id=a.organization_id AND g.patient_id=a.patient_id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?)))) ORDER BY a.scheduled_at DESC LIMIT 200").bind(session.organization_id,canManage?1:0,session.department_id===receptionId?"reception":"",session.user_id,session.department_id,session.user_id,Date.now()).all();
+    await audit(db,session.organization_id,session.user_id,"appointments_list_read","appointment",null,session.department_id,{count:(rows.results||[]).length});
     return json({appointments:rows.results||[]});
    }
    if(path==="/api/org/appointments"&&method==="POST"){
@@ -572,6 +581,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE INDEX IF NOT EXISTS doctor_schedules_org_day ON doctor_schedules(organization_id,weekday,active)").run();
    if(path==="/api/org/doctors/schedule"&&method==="GET"){
     const rows=await db.prepare("SELECT id,doctor_name,specialty,weekday,start_time,end_time,location,active FROM doctor_schedules WHERE organization_id=? ORDER BY weekday,start_time,doctor_name").bind(session.organization_id).all();
+    await audit(db,session.organization_id,session.user_id,"doctor_schedule_read","doctor_schedule",null,session.department_id,{count:(rows.results||[]).length});
     return json({schedules:rows.results||[]});
    }
    if(path==="/api/org/doctors/schedule"&&method==="POST"){
@@ -603,6 +613,7 @@ export async function handleOrganizationRequest(request,env){
    if(method==="GET"){
     const rows=await db.prepare("SELECT id,sku,name,unit,quantity,min_quantity,active,updated_at FROM inventory_items WHERE organization_id=? AND department_id=? ORDER BY name").bind(session.organization_id,logisticsId).all();
     const movements=await db.prepare("SELECT m.id,m.movement_type,m.quantity,m.note,m.created_at,i.name AS item_name FROM inventory_movements m JOIN inventory_items i ON i.id=m.item_id WHERE m.organization_id=? ORDER BY m.created_at DESC LIMIT 30").bind(session.organization_id).all();
+    await audit(db,session.organization_id,session.user_id,"inventory_read","inventory_item",null,session.department_id,{count:(rows.results||[]).length});
     return json({items:rows.results||[],movements:movements.results||[]});
    }
    if(session.role==="department_manager"&&session.department_id!==logisticsId)return fail("فقط مدیر گدام می‌تواند اقلام را ثبت کند.",403);
