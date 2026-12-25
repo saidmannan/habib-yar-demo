@@ -79,3 +79,9 @@ test("patient API denies general-manager clinical reads and owner clinical write
   );
   assert.equal(ownerWrite.status, 403);
 });
+
+test("inventory quantity changes and movement logs share an atomic D1 batch", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  assert.match(organization, /db\.batch\(\[\s*db\.prepare\("UPDATE inventory_items[\s\S]*?INSERT INTO inventory_movements[\s\S]*?WHERE changes\(\)>0/);
+  assert.match(organization, /db\.batch\(\[\s*db\.prepare\("UPDATE pharmacy_items[\s\S]*?INSERT INTO pharmacy_movements[\s\S]*?WHERE changes\(\)>0/);
+});
