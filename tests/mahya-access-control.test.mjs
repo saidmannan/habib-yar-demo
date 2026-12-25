@@ -546,7 +546,7 @@ test("appointment UI selects an accessible patient record and provides an explic
   assert.match(patientApi, /patient_search_index/);
   assert.match(patientApi, /patientSearchHash/);
   assert.match(patientApi, /HMAC/);
-  assert.match(patientApi, /path===\"\/api\/org\/patients\/search\"/);
+  assert.ok(patientApi.includes("path===\"/api/org/patients/search\""));
   assert.match(patientApi, /HAVING COUNT\(DISTINCT si\.token_hash\)=\?/);
   assert.match(patientApi, /LIMIT 20/);
 });
