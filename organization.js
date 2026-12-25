@@ -29,7 +29,7 @@ function cookieHeader(value,maxAge=SESSION_SECONDS){return COOKIE+"="+encodeURIC
 function sameOrigin(req){const origin=req.headers.get("origin");if(!origin)return false;try{return new URL(origin).origin===new URL(req.url).origin;}catch{return false;}}
 async function bodyJson(req){if(!req.headers.get("content-type")?.includes("application/json"))throw new Error("نوع درخواست معتبر نیست.");return await req.json();}
 function validText(v,min,max){return typeof v==="string"&&v.trim().length>=min&&v.trim().length<=max;}
-function validDateOnly(v){if(typeof v!=="string"||!/^\\d{4}-\\d{2}-\\d{2}$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v;}
+function validDateOnly(v){if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v;}
 async function audit(db,org,actor,action,targetType=null,targetId=null,dept=null,details=null){
  await db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(org,actor,action,targetType,targetId,dept,details?JSON.stringify(details):null,Date.now()).run();
 }
@@ -268,7 +268,7 @@ export async function handleOrganizationRequest(request,env){
    }
    if(path==="/api/org/hr/attendance"&&method==="POST"){
     const b=await bodyJson(request);
-    if(!validText(b.staffId,32,32)||!/^\d{4}-\d{2}-\d{2}$/.test(b.workDate||"")||!["present","absent","late","leave"].includes(b.status))return fail("کارمند، تاریخ و وضعیت حاضری را درست انتخاب کنید.");
+    if(!validText(b.staffId,32,32)||!validDateOnly(b.workDate)||!["present","absent","late","leave"].includes(b.status))return fail("کارمند، تاریخ و وضعیت حاضری را درست انتخاب کنید.");
     const staff=await db.prepare("SELECT id FROM hr_staff_records WHERE id=? AND organization_id=? AND status='active'").bind(b.staffId,session.organization_id).first();
     if(!staff)return fail("کارمند فعال پیدا نشد.",404);
     const id=randomHex(16),createdAt=Date.now();
@@ -283,7 +283,7 @@ export async function handleOrganizationRequest(request,env){
    }
    if(path==="/api/org/hr/leaves"&&method==="POST"){
     const b=await bodyJson(request);
-    if(!validText(b.staffId,32,32)||!/^\d{4}-\d{2}-\d{2}$/.test(b.startDate||"")||!/^\d{4}-\d{2}-\d{2}$/.test(b.endDate||"")||b.endDate<b.startDate)return fail("کارمند و تاریخ شروع و ختم رخصتی را درست وارد کنید.");
+    if(!validText(b.staffId,32,32)||!validDateOnly(b.startDate)||!validDateOnly(b.endDate)||b.endDate<b.startDate)return fail("کارمند و تاریخ شروع و ختم رخصتی را درست وارد کنید.");
     const staff=await db.prepare("SELECT id FROM hr_staff_records WHERE id=? AND organization_id=? AND status='active'").bind(b.staffId,session.organization_id).first();
     if(!staff)return fail("کارمند فعال پیدا نشد.",404);
     if(b.reason!==undefined&&!validText(b.reason,1,300))return fail("دلیل رخصتی معتبر نیست.");
@@ -507,7 +507,7 @@ export async function handleOrganizationRequest(request,env){
    if(path==="/api/org/pharmacy/items"&&method==="POST"){
     const b=await bodyJson(request),quantity=Number(b.quantity??0),minimum=Number(b.minQuantity??0);
     if(!validText(b.name,2,140)||!validText(b.unit,1,30)||!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<0||minimum<0||quantity>10000000||minimum>10000000)return fail("نام دوا، واحد و مقدار موجودی را درست وارد کنید.");
-    if(b.expiryDate!==undefined&&b.expiryDate!==""&&!/^\d{4}-\d{2}-\d{2}$/.test(b.expiryDate))return fail("تاریخ انقضا باید به شکل سال-ماه-روز باشد.");
+    if(b.expiryDate!==undefined&&b.expiryDate!==""&&!validDateOnly(b.expiryDate))return fail("تاریخ انقضا باید به شکل سال-ماه-روز باشد.");
     const id=randomHex(16),now=Date.now();
     await db.prepare("INSERT INTO pharmacy_items (id,organization_id,department_id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,pharmacyId,b.name.trim(),validText(b.form,1,80)?b.form.trim():null,b.unit.trim(),validText(b.batchNumber,1,80)?b.batchNumber.trim():null,b.expiryDate||null,quantity,minimum,session.user_id,now,now).run();
     if(quantity>0)await db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now).run();
