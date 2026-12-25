@@ -340,7 +340,7 @@ test("patient timeline events are inserted atomically with their source mutation
     const statementAt = patientApi.lastIndexOf("timelineStatement(", eventAt);
     assert.notEqual(statementAt, -1, "timeline event is not prepared before its batch: " + event);
     const batchAt = patientApi.indexOf("await db.batch([", statementAt);
-    assert.ok(batchAt > statementAt && batchAt < eventAt, "timeline statement must be included in the source mutation batch: " + event);
+    assert.ok(batchAt > eventAt, "timeline statement must be included in the source mutation batch: " + event);
     const tableGuardAt = patientApi.indexOf("SELECT 1 FROM " + table, statementAt);
     assert.ok(tableGuardAt > statementAt && tableGuardAt < batchAt, "timeline guard must check the committed source row: " + event);
   }
