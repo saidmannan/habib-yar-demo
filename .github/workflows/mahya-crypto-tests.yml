@@ -1,0 +1,29 @@
+name: MAHYA encryption unit tests
+
+on:
+  push:
+    branches:
+      - feature/organization-accounts-rbac
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test-encryption:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: node --check worker.js && node --check organization.js && node --check mahya-crypto.js && node --check mahya-patient-api.js && node --check org-ui.js
+      - name: Validate preview Worker configuration
+        run: node --input-type=module -e 'import fs from "node:fs"; JSON.parse(fs.readFileSync("wrangler.mahya-preview.jsonc", "utf8"));'
+      - name: Run encryption tests
+        run: node --test tests/mahya-crypto.test.mjs

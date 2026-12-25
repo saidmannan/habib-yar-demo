@@ -1,0 +1,356 @@
+(() => {
+  const $ = id => document.getElementById(id);
+  const form = $("org-login-form"), loginPanel=$("organization-login"), orgView=$("organization-view");
+  const loginMessage=$("org-login-message"), loginButton=$("org-login-submit");
+  let currentUser=null;
+  const departmentNames={finance:"مالی و حسابداری",information:"معلومات",pharmacy:"دواخانه",logistics:"گدام و تدارکات",hr:"منابع بشری و کارمندان",laboratory:"لابراتوار",radiology:"رادیولوژی و تصویربرداری",reception:"پذیرش و ثبت مراجعین",nursing:"پرستاری و مراقبت",wards:"بسترها و اتاق‌های مریضان",doctors:"داکتران و نوبت‌دهی",equipment:"تجهیزات و تأسیسات",general_services:"خدمات عمومی و تنظیف",public_relations:"خدمات و روابط عمومی"};
+  async function api(path,options={}){
+    const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options,headers:{"content-type":"application/json",...(options.headers||{})}});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw Object.assign(new Error(data.error||"درخواست انجام نشد."),{status:response.status});
+    return data;
+  }
+  function addPanel(){
+    if($("org-user-admin"))return;
+    const panel=document.createElement("section");panel.id="org-user-admin";panel.className="org-notice";
+    panel.style.cssText="margin-top:16px;background:#fff;border:1px solid #dce9e2;border-radius:14px;padding:15px;color:#193d36";
+    panel.innerHTML='<h3 style="margin:0 0 12px;font-size:14px">مدیریت حساب مدیران بخش‌ها</h3>'+
+      '<form id="org-create-user" style="display:grid;gap:8px;max-width:620px">'+
+      '<input id="new-manager-name" maxlength="100" placeholder="نام مدیر بخش" required>'+
+      '<input id="new-manager-username" maxlength="50" placeholder="شناسه کاربری (انگلیسی)" required>'+
+      '<select id="new-manager-department" required><option value="">انتخاب بخش</option></select>'+
+      '<input id="new-manager-password" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="رمز موقت؛ حداقل ۱۲ حرف" required>'+
+      '<button id="new-manager-submit" type="submit">ایجاد حساب مدیر بخش</button>'+
+      '<p id="org-user-status" role="status" style="font-size:11px;margin:0"></p></form>'+
+      '<div id="org-users-list" style="display:grid;gap:8px;margin-top:14px"></div>';
+    if(currentUser?.role==="owner"){
+      const general=document.createElement("section");general.style.cssText="margin-top:14px;padding-top:12px;border-top:1px solid #e2ece7;display:grid;gap:8px";
+      general.innerHTML='<h3 style="margin:0;font-size:13px">مدیریت مدیران عمومی</h3>'+
+        '<form id="org-create-general-manager" style="display:grid;gap:8px">'+
+        '<input id="new-general-name" maxlength="100" placeholder="نام مدیر عمومی" required>'+
+        '<input id="new-general-username" maxlength="50" placeholder="شناسه کاربری (انگلیسی)" required>'+
+        '<input id="new-general-password" type="password" minlength="12" maxlength="128" placeholder="رمز موقت؛ حداقل ۱۲ حرف" required>'+
+        '<button type="submit">ایجاد حساب مدیر عمومی</button></form>'+
+        '<div id="org-general-managers-list" style="display:grid;gap:7px"></div>';
+      panel.appendChild(general);
+    }
+    orgView.appendChild(panel);$("org-create-user").addEventListener("submit",createManager);
+    if(currentUser?.role==="owner"){
+      $("org-create-general-manager").addEventListener("submit",createGeneralManager);
+      loadGeneralManagers();
+    }
+  }
+  async function loadDepartments(){
+    const data=await api("/api/org/departments"),select=$("new-manager-department");if(!select)return;
+    select.innerHTML='<option value="">انتخاب بخش</option>';
+    data.departments.forEach(d=>{const o=document.createElement("option");o.value=d.id;o.textContent=d.name;select.appendChild(o);});
+  }
+  async function loadUsers(){
+    const data=await api("/api/org/users"),list=$("org-users-list");if(!list)return;list.replaceChildren();
+    const departments=(await api("/api/org/departments")).departments;
+    if(!data.users.length){list.textContent="هنوز حساب مدیر بخشی ساخته نشده است.";return;}
+    data.users.forEach(user=>{
+      const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:10px;padding:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px";
+      const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("p");
+      title.style.fontSize="12px";title.textContent=user.display_name+" — "+user.department_name;
+      meta.style.cssText="font-size:10px;color:#71877f;margin:4px 0 0";meta.textContent="@"+user.username+" · "+(user.active?"فعال":"غیرفعال");
+      info.append(title,meta);
+      const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+      const toggle=document.createElement("button");toggle.type="button";toggle.textContent=user.active?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.background=user.active?"#9b4138":"#18785f";
+      toggle.addEventListener("click",()=>updateUser(user.id,{active:!user.active}));
+      const reset=document.createElement("button");reset.type="button";reset.textContent="تغییر رمز";reset.style.background="#526b63";
+      reset.addEventListener("click",()=>{const p=prompt("رمز تازه را وارد کنید (حداقل ۱۲ حرف):");if(p)updateUser(user.id,{password:p});});
+      const department=document.createElement("select");department.style.cssText="max-width:150px;padding:7px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:10px";
+      departments.forEach(d=>{const option=document.createElement("option");option.value=d.id;option.textContent=d.name;option.selected=d.id===user.department_id;department.append(option);});
+      const move=document.createElement("button");move.type="button";move.textContent="تغییر بخش";move.style.background="#526b63";
+      move.addEventListener("click",()=>updateUser(user.id,{departmentId:department.value}));
+      actions.append(toggle,reset,department,move);row.append(info,actions);list.appendChild(row);
+    });
+  }
+  async function loadGeneralManagers(){
+    const list=$("org-general-managers-list");if(!list)return;
+    try{
+      const data=await api("/api/org/general-managers");list.replaceChildren();
+      if(!data.users.length){list.textContent="هنوز مدیر عمومی ساخته نشده است.";return;}
+      data.users.forEach(user=>{
+        const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid #e2ece7;border-radius:9px;padding:9px";
+        const info=document.createElement("strong");info.textContent=user.display_name+" · @"+user.username+" · "+(user.active?"فعال":"غیرفعال");info.style.fontSize="11px";
+        const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px";
+        const toggle=document.createElement("button");toggle.type="button";toggle.textContent=user.active?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.background=user.active?"#9b4138":"#18785f";
+        toggle.addEventListener("click",async()=>{await updateGeneralManager(user.id,{active:!user.active});});
+        const reset=document.createElement("button");reset.type="button";reset.textContent="تغییر رمز";reset.style.background="#526b63";
+        reset.addEventListener("click",async()=>{const password=prompt("رمز تازه؛ حداقل ۱۲ حرف:");if(password)await updateGeneralManager(user.id,{password});});
+        actions.append(toggle,reset);row.append(info,actions);list.append(row);
+      });
+    }catch(e){list.textContent=e.message;}
+  }
+  async function updateGeneralManager(id,changes){
+    try{await api("/api/org/general-managers/"+id,{method:"PATCH",body:JSON.stringify(changes)});await loadGeneralManagers();}
+    catch(e){alert(e.message);}
+  }
+  async function createGeneralManager(event){
+    event.preventDefault();const form=$("org-create-general-manager"),button=form.querySelector("button");button.disabled=true;
+    try{
+      await api("/api/org/general-managers",{method:"POST",body:JSON.stringify({
+        displayName:$("new-general-name").value.trim(),username:$("new-general-username").value.trim(),password:$("new-general-password").value
+      })});
+      form.reset();await loadGeneralManagers();
+    }catch(e){alert(e.message);}finally{button.disabled=false;}
+  }
+  async function createManager(event){
+    event.preventDefault();const status=$("org-user-status"),button=$("new-manager-submit");button.disabled=true;status.textContent="در حال ساخت حساب…";
+    try{
+      await api("/api/org/users",{method:"POST",body:JSON.stringify({displayName:$("new-manager-name").value.trim(),username:$("new-manager-username").value.trim(),departmentId:$("new-manager-department").value,password:$("new-manager-password").value})});
+      $("org-create-user").reset();status.textContent="حساب مدیر بخش ساخته شد.";await loadUsers();
+    }catch(e){status.textContent=e.message;}finally{button.disabled=false;}
+  }
+  async function updateUser(id,changes){try{await api("/api/org/users/"+id,{method:"PATCH",body:JSON.stringify(changes)});await loadUsers();}catch(e){alert(e.message);}}
+  function ensurePasswordChange(){
+    if($("org-password-change"))return;
+    const box=document.createElement("section");box.id="org-password-change";box.className="org-notice";
+    box.style.cssText="margin:16px 0;background:#fff;border:1px solid #e4c77d;border-radius:12px;padding:15px;color:#193d36";
+    box.innerHTML='<h3 style="margin:0 0 8px">تغییر رمز موقت</h3><p style="font-size:11px">برای امنیت حساب، پیش از ادامه رمز موقت را تغییر دهید.</p>'+
+      '<form id="org-password-form" style="display:grid;gap:8px;max-width:520px">'+
+      '<input id="org-current-password" type="password" autocomplete="current-password" placeholder="رمز فعلی" required>'+
+      '<input id="org-new-password" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="رمز تازه؛ حداقل ۱۲ حرف" required>'+
+      '<button type="submit">ثبت رمز تازه</button><p id="org-password-status" role="status"></p></form>';
+    orgView.insertBefore(box,orgView.children[1]||null);
+    $("org-password-form").addEventListener("submit",async event=>{
+      event.preventDefault();const status=$("org-password-status");
+      try{
+        await api("/api/org/change-password",{method:"POST",body:JSON.stringify({currentPassword:$("org-current-password").value,newPassword:$("org-new-password").value})});
+        currentUser=null;orgView.hidden=true;$("public-view").hidden=false;loginPanel.hidden=false;
+        loginMessage.textContent="رمز تغییر کرد. لطفاً با رمز تازه دوباره وارد شوید.";
+      }catch(e){status.textContent=e.message;}
+    });
+  }
+  function applyRole(user){
+    const labels={owner:"مالک",general_manager:"مدیر عمومی",department_manager:"مدیر بخش"};
+    const heading=orgView.querySelector(".org-heading h2");if(heading)heading.textContent="خوش آمدید، "+user.displayName+" ("+labels[user.role]+")";
+    const notice=orgView.querySelector(".org-notice");if(notice)notice.textContent=user.role==="department_manager"?"دسترسی شما به بخش تعیین‌شده محدود است.":"از بخش‌های زیر برای مشاهده ساختار سازمانی استفاده کنید.";
+    const code=(user.departmentId||"").split(":").pop();
+    if(user.mustChangePassword){
+      ensurePasswordChange();
+      const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=true;
+      const detail=$("module-detail");if(detail)detail.hidden=true;
+      const admin=$("org-user-admin");if(admin)admin.hidden=true;
+      return;
+    }else{
+      const pw=$("org-password-change");if(pw)pw.remove();
+      const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=false;
+      const detail=$("module-detail");if(detail)detail.hidden=false;
+    }
+    const map={finance:["مالی"],information:["معلومات"],pharmacy:["دواخانه"],logistics:["گدام"],hr:["منابع بشری"],laboratory:["لابراتوار"],radiology:["رادیولوژی"],reception:["پذیرش"],nursing:["پرستاری"],wards:["بسترها"],doctors:["داکتران"],equipment:["تجهیزات"],general_services:["خدمات عمومی"],public_relations:["خدمات و روابط عمومی"]};
+    orgView.querySelectorAll(".org-module").forEach(card=>{card.hidden=user.role==="department_manager"&&!(map[code]||[]).some(k=>(card.dataset.module||"").includes(k));});
+    const detail=$("module-detail");if(detail&&user.role==="department_manager"){detail.querySelector("strong").textContent="بخش اختصاصی شما";detail.querySelector("p").textContent=departmentNames[code]||"بخش تعیین‌شده";}
+    if(user.role==="owner"||user.role==="general_manager"){addPanel();loadDepartments().then(loadUsers).catch(e=>{$("org-user-status").textContent=e.message;});}
+    else{const p=$("org-user-admin");if(p)p.remove();}
+  }
+
+  async function openInventory(){
+    const detail=$("module-detail");if(!detail)return;
+    detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent="گدام و تدارکات — مدیریت موجودی";
+    const intro=document.createElement("p");intro.textContent="ثبت اجناس، مشاهده موجودی، ثبت ورود و خروج و هشدار کمبود موجودی.";
+    const panel=document.createElement("div");panel.style.cssText="display:grid;gap:12px;margin-top:12px";
+    const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px";
+    const field=(placeholder,type="text",required=true)=>{const input=document.createElement("input");input.placeholder=placeholder;input.type=type;input.required=required;input.style.cssText="min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:9px;font:inherit;font-size:12px";return input;};
+    const name=field("نام جنس (مثلاً کاغذ A4)"),sku=field("کود جنس (اختیاری)", "text",false),unit=field("واحد (عدد، بسته، کارتن)"),qty=field("موجودی ابتدایی","number"),min=field("حداقل موجودی","number");
+    qty.min="0";qty.step="0.01";qty.value="0";min.min="0";min.step="0.01";min.value="0";
+    const submit=document.createElement("button");submit.type="submit";submit.textContent="ثبت جنس";submit.style.cssText="grid-column:1/-1;background:#0f766e;color:white;border:0;border-radius:9px;padding:11px;font:inherit";
+    const status=document.createElement("p");status.style.cssText="grid-column:1/-1;font-size:11px;margin:0";
+    form.append(name,sku,unit,qty,min,submit,status);
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";
+    const historyTitle=document.createElement("strong");historyTitle.textContent="آخرین ورود و خروج اجناس";
+    const history=document.createElement("div");history.style.cssText="display:grid;gap:6px";
+    panel.append(form,list,historyTitle,history);detail.append(title,intro,panel);
+    const refreshInventory=async()=>{
+      try{
+        const data=await api("/api/org/inventory");list.replaceChildren();history.replaceChildren();
+        if(!data.items.length){const empty=document.createElement("p");empty.textContent="هنوز جنسی ثبت نشده است.";list.append(empty);}
+        data.items.forEach(item=>{
+          const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:10px;padding:10px;display:grid;gap:7px";
+          const head=document.createElement("div");head.style.cssText="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap";
+          const label=document.createElement("strong");label.textContent=item.name+(item.sku?" · "+item.sku:"");
+          const amount=document.createElement("span");amount.textContent="موجودی: "+item.quantity+" "+item.unit;head.append(label,amount);
+          const low=document.createElement("small");low.textContent=Number(item.quantity)<=Number(item.min_quantity)?"هشدار: موجودی به حداقل رسیده است.":"حداقل موجودی: "+item.min_quantity+" "+item.unit;low.style.color=Number(item.quantity)<=Number(item.min_quantity)?"#b45309":"#71877f";
+          const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+          for(const [type,labelText] of [["in","ثبت ورود"],["out","ثبت خروج"]]){
+            const btn=document.createElement("button");btn.type="button";btn.textContent=labelText;btn.style.cssText="border:0;border-radius:8px;padding:7px 10px;background:"+(type==="in"?"#18785f":"#9b4138")+";color:white;font:inherit;font-size:11px";
+            btn.addEventListener("click",async()=>{const raw=prompt("مقدار "+(type==="in"?"ورود":"خروج")+" به "+item.unit+" را وارد کنید:");if(raw===null)return;const value=Number(raw);if(!Number.isFinite(value)||value<=0){alert("مقدار باید بیشتر از صفر باشد.");return;}const note=prompt("یادداشت (اختیاری):")||"";try{await api("/api/org/inventory/movements",{method:"POST",body:JSON.stringify({itemId:item.id,type,quantity:value,note})});await refreshInventory();}catch(e){alert(e.message);}});
+            actions.append(btn);
+          }
+          row.append(head,low,actions);list.append(row);
+        });
+        data.movements.forEach(m=>{const line=document.createElement("p");line.style.cssText="font-size:11px;padding:7px;border-bottom:1px solid #edf2f0;margin:0";line.textContent=(m.movement_type==="in"?"ورود":m.movement_type==="out"?"خروج":"موجودی ابتدایی")+" — "+m.item_name+" — "+m.quantity+" — "+(m.note||"بدون یادداشت");history.append(line);});
+        if(!data.movements.length){const empty=document.createElement("p");empty.textContent="هنوز گردش اجناس ثبت نشده است.";history.append(empty);}
+      }catch(e){status.textContent=e.message;}
+    };
+    form.addEventListener("submit",async event=>{event.preventDefault();submit.disabled=true;status.textContent="در حال ثبت…";try{await api("/api/org/inventory",{method:"POST",body:JSON.stringify({name:name.value,sku:sku.value,unit:unit.value,quantity:qty.value,minQuantity:min.value})});form.reset();qty.value="0";min.value="0";status.textContent="جنس با موفقیت ثبت شد.";await refreshInventory();}catch(e){status.textContent=e.message;}finally{submit.disabled=false;}});
+    await refreshInventory();
+  }
+  async function openPatientWorkspace(code){
+    const detail=$("module-detail");if(!detail)return;
+    detail.replaceChildren();
+    const heading=document.createElement("strong");heading.textContent="پرونده‌های مریضان";
+    const intro=document.createElement("p");intro.textContent="این محیط فقط برای آزمایش با اطلاعات ساختگی است؛ اطلاعات واقعی مریضان را وارد نکنید.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#9a5b18;margin:6px 0";
+    const panel=document.createElement("div");panel.style.cssText="display:grid;gap:10px;margin-top:12px";
+    detail.append(heading,intro,status,panel);
+    const makeField=(placeholder,type="text")=>{const el=document.createElement("input");el.placeholder=placeholder;el.type=type;el.style.cssText="min-width:0;width:100%;padding:10px;border:1px solid #dce8e4;border-radius:9px;font:inherit;font-size:12px";return el;};
+    const makeButton=(label)=>{const el=document.createElement("button");el.type="button";el.textContent=label;el.style.cssText="border:0;border-radius:8px;padding:9px 12px;background:#0f766e;color:white;font:inherit;font-size:11px";return el;};
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";
+    const taskPanel=document.createElement("section");taskPanel.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const taskTitle=document.createElement("strong");taskTitle.textContent=code==="doctors"?"درخواست‌های بین‌بخشی":"درخواست‌های رسیده به این بخش";
+    const taskList=document.createElement("div");taskList.style.cssText="display:grid;gap:7px";taskPanel.append(taskTitle,taskList);
+    const loadTasks=async()=>{
+      if(code==="reception")return;
+      taskList.replaceChildren();
+      try{
+        const result=await api("/api/org/tasks");
+        if(!result.tasks.length){const empty=document.createElement("small");empty.textContent="درخواستی وجود ندارد.";taskList.append(empty);return;}
+        result.tasks.forEach(task=>{
+          const row=document.createElement("div");row.style.cssText="border:1px solid #e7eeea;border-radius:8px;padding:8px;display:grid;gap:5px";
+          const title=document.createElement("strong");title.textContent=(task.patientName||task.patientNumber)+" · "+task.encounterNumber;title.style.fontSize="11px";
+          const desc=document.createElement("p");desc.textContent=task.description;desc.style.cssText="font-size:11px;margin:0";
+          const meta=document.createElement("small");meta.textContent=task.type+" · "+task.priority+" · "+task.status;meta.style.color="#71877f";
+          row.append(title,desc,meta);
+          if(!["completed","rejected","cancelled"].includes(task.status)){
+            const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+            for(const [state,label] of [["accepted","پذیرش"],["in_progress","شروع کار"],["completed","تکمیل"]]){
+              const button=makeButton(label);button.addEventListener("click",async()=>{button.disabled=true;try{await api("/api/org/tasks/"+task.id+"/status",{method:"POST",body:JSON.stringify({status:state})});await loadTasks();}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});
+              actions.append(button);
+            }
+            row.append(actions);
+          }
+          taskList.append(row);
+        });
+      }catch(e){const error=document.createElement("small");error.textContent=e.message;taskList.append(error);}
+    };
+    const refreshPatients=async()=>{
+      list.replaceChildren();
+      if(code==="finance"){status.textContent="این بخش فقط درخواست‌های مالی را می‌بیند و به پرونده بالینی دسترسی ندارد.";return;}
+      status.textContent="در حال دریافت پرونده‌ها…";
+      try{
+        const data=await api("/api/org/patients");
+        if(!data.patients.length){status.textContent="هنوز پرونده‌ای برای این بخش ثبت نشده است.";return;}
+        status.textContent="تعداد پرونده‌های قابل دسترس: "+data.patients.length;
+        data.patients.forEach(patient=>{
+          const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid #e2ece7;border-radius:10px;padding:10px";
+          const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("small");
+          name.textContent=patient.fullName||"بدون نام";name.style.fontSize="12px";
+          meta.textContent=patient.patientNumber;meta.style.cssText="display:block;color:#71877f;font-size:10px;margin-top:4px";
+          info.append(name,meta);const open=makeButton("باز کردن پرونده");
+          open.addEventListener("click",()=>openPatient(patient.id));row.append(info,open);list.append(row);
+        });
+      }catch(e){status.textContent=e.message;}
+    };
+    const openPatient=async patientId=>{
+      try{
+        const data=await api("/api/org/patients/"+patientId);
+        panel.replaceChildren();
+        const back=makeButton("بازگشت به فهرست");back.addEventListener("click",()=>openPatientWorkspace(code));
+        const title=document.createElement("strong");title.textContent=data.patient.fullName||"پرونده مریض";
+        const meta=document.createElement("p");meta.textContent="شماره پرونده: "+data.patient.patientNumber+" · تماس: "+(data.patient.phone||"ثبت نشده");
+        panel.append(back,title,meta);
+        if(!data.encounters.length){const empty=document.createElement("p");empty.textContent="برای این بخش هنوز مراجعۀ قابل مشاهده ثبت نشده است.";panel.append(empty);}
+        data.encounters.forEach(encounter=>{
+          const box=document.createElement("section");box.style.cssText="border:1px solid #dce8e4;border-radius:10px;padding:10px;display:grid;gap:7px";
+          const label=document.createElement("strong");label.textContent=encounter.encounterNumber+" · "+encounter.type+" · "+encounter.status;
+          const complaint=document.createElement("p");complaint.textContent=encounter.chiefComplaint?.text||"شرح مراجعه ثبت نشده است.";
+          box.append(label,complaint);
+          const records=document.createElement("div");records.style.cssText="display:grid;gap:6px";
+          const loadRecords=async()=>{
+            try{
+              const result=await api("/api/org/encounters/"+encounter.id+"/records");records.replaceChildren();
+              result.records.forEach(record=>{const p=document.createElement("p");p.style.cssText="margin:0;padding:7px;background:#f5f8f6;border-radius:7px;font-size:11px";p.textContent=record.type+" — "+(record.payload.text||JSON.stringify(record.payload));records.append(p);});
+              if(!result.records.length){const p=document.createElement("small");p.textContent="یادداشتی ثبت نشده است.";records.append(p);}
+            }catch(e){const p=document.createElement("small");p.textContent=e.message;records.replaceChildren(p);}
+          };
+          const allowed={
+            doctors:[["clinical_note","یادداشت بالینی"],["diagnosis","تشخیص"],["prescription","نسخه"],["discharge_summary","خلاصه رخصتی"]],
+            nursing:[["clinical_note","یادداشت پرستاری"]],
+            laboratory:[["lab_result","نتیجه لابراتوار"]],
+            radiology:[["imaging_report","گزارش تصویربرداری"]],
+            pharmacy:[["other","یادداشت دواخانه"]]
+          }[code]||[];
+          if(allowed.length){
+            const form=document.createElement("form");form.style.cssText="display:grid;gap:7px";
+            const type=document.createElement("select");allowed.forEach(([value,labelText])=>{const option=document.createElement("option");option.value=value;option.textContent=labelText;type.append(option);});
+            const content=document.createElement("textarea");content.placeholder="متن یادداشت یا نتیجه را وارد کنید";content.required=true;content.rows=3;content.style.cssText="width:100%;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
+            const save=makeButton("ثبت یادداشت رمزگذاری‌شده");save.type="submit";
+            form.append(type,content,save);
+            form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/encounters/"+encounter.id+"/records",{method:"POST",body:JSON.stringify({type:type.value,payload:{text:content.value.trim()}})});content.value="";await loadRecords();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+            box.append(form);
+          }
+          if(code==="doctors"){
+            const taskForm=document.createElement("form");taskForm.style.cssText="display:grid;gap:7px;border-top:1px solid #e7eeea;padding-top:8px";
+            const target=document.createElement("select");
+            for(const [value,labelText] of [["laboratory","لابراتوار"],["radiology","رادیولوژی"],["pharmacy","دواخانه"],["finance","مالی"]]){const option=document.createElement("option");option.value=value;option.textContent=labelText;target.append(option);}
+            const description=document.createElement("textarea");description.placeholder="شرح درخواست برای بخش مقصد";description.required=true;description.rows=2;description.style.cssText="width:100%;padding:8px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
+            const send=makeButton("ارسال درخواست بین‌بخشی");send.type="submit";taskForm.append(target,description,send);
+            taskForm.addEventListener("submit",async event=>{event.preventDefault();send.disabled=true;try{await api("/api/org/encounters/"+encounter.id+"/tasks",{method:"POST",body:JSON.stringify({targetDepartmentCode:target.value,description:description.value.trim(),priority:"normal"})});description.value="";status.textContent="درخواست به بخش مقصد فرستاده شد.";await loadTasks();}catch(e){status.textContent=e.message;}finally{send.disabled=false;}});
+            box.append(taskForm);
+          }
+          box.append(records);panel.append(box);loadRecords();
+        });
+      }catch(e){status.textContent=e.message;}
+    };
+    if(code==="reception"){
+      const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+      const fullName=makeField("نام کامل مریض *"),phone=makeField("شماره تماس"),nationalId=makeField("شماره تذکره (اختیاری)"),birthDate=makeField("تاریخ تولد (اختیاری)");
+      const submit=makeButton("ثبت مریض و فرستادن به داکتران");submit.type="submit";
+      form.append(fullName,phone,nationalId,birthDate,submit);
+      form.addEventListener("submit",async event=>{
+        event.preventDefault();submit.disabled=true;status.textContent="در حال ثبت پرونده…";
+        try{
+          const patient=await api("/api/org/patients",{method:"POST",body:JSON.stringify({fullName:fullName.value.trim(),phone:phone.value.trim(),nationalId:nationalId.value.trim(),birthDate:birthDate.value.trim()})});
+          await api("/api/org/patients/"+patient.id+"/encounters",{method:"POST",body:JSON.stringify({type:"outpatient",targetDepartmentCode:"doctors"})});
+          form.reset();status.textContent="پرونده ثبت و برای بخش داکتران فرستاده شد. شماره: "+patient.patientNumber;await refreshPatients();
+        }catch(e){status.textContent=e.message;}finally{submit.disabled=false;}
+      });
+      panel.append(form);
+    }
+    const refresh=makeButton("تازه‌سازی فهرست");refresh.addEventListener("click",async()=>{await refreshPatients();await loadTasks();});
+    if(code!=="reception")panel.append(taskPanel);
+    panel.append(refresh,list);
+    await refreshPatients();await loadTasks();
+  }
+
+  function showModule(card){
+    const detail=$("module-detail");if(!detail)return;
+    if((card.dataset.module||"").includes("گدام")){openInventory();return;}
+    const code=(currentUser?.departmentId||"").split(":").pop();
+    if(["reception","doctors","nursing","laboratory","radiology","pharmacy","finance"].includes(code)){openPatientWorkspace(code);return;}
+    detail.replaceChildren();const heading=document.createElement("strong"),paragraph=document.createElement("p");heading.textContent=card.dataset.module||"بخش انتخاب‌شده";paragraph.textContent=card.dataset.detail||"برای این بخش توضیحات بیشتری ثبت نشده است.";detail.append(heading,paragraph);
+  }
+
+  async function refresh(){
+    try{const data=await api("/api/org/session");if(!data.authenticated)return false;currentUser=data.user;orgView.hidden=false;$("public-view").hidden=true;loginPanel.hidden=true;applyRole(currentUser);return true;}
+    catch(_){return false;}
+  }
+  if(form)form.addEventListener("submit",async event=>{
+    event.preventDefault();event.stopImmediatePropagation();loginMessage.textContent="در حال بررسی اطلاعات ورود…";loginButton.disabled=true;
+    try{await api("/api/org/login",{method:"POST",body:JSON.stringify({username:$("org-user").value.trim(),password:$("org-pass").value})});$("org-user").value="";$("org-pass").value="";await refresh();}
+    catch(e){
+      if(e.status===503){
+        try{
+          const response=await fetch("/api/management/login",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({username:$("org-user").value.trim(),password:$("org-pass").value})});
+          const data=await response.json();if(!response.ok)throw new Error(data.error||"ورود انجام نشد.");
+          const old=await fetch("/api/management/session",{credentials:"same-origin",cache:"no-store"});const state=await old.json();if(!state.authenticated)throw new Error("نشست ایجاد نشد.");
+          loginPanel.hidden=true;orgView.hidden=false;$("public-view").hidden=true;
+          const h=orgView.querySelector(".org-heading h2");if(h)h.textContent="بخش سازمانی — نسخه نمایشی";
+          const n=orgView.querySelector(".org-notice");if(n)n.textContent="این ورود قدیمی صرفاً نمایشی است؛ برای حساب‌های مستقل، پایگاه داده سازمانی باید تنظیم شود.";
+        }catch(oldError){loginMessage.textContent=oldError.message;}
+      }else loginMessage.textContent=e.message;
+    }finally{loginButton.disabled=false;}
+  },true);
+  document.addEventListener("click",event=>{const card=event.target.closest("#organization-view .org-module");if(!card)return;orgView.querySelectorAll(".org-module").forEach(item=>item.classList.toggle("selected",item===card));showModule(card);});
+  const logout=$("org-logout");
+  if(logout)logout.addEventListener("click",async event=>{
+    event.preventDefault();event.stopImmediatePropagation();
+    try{if(currentUser)await api("/api/org/logout",{method:"POST",body:"{}"});else await fetch("/api/management/logout",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});}catch(_){}
+    currentUser=null;orgView.hidden=true;$("public-view").hidden=false;
+  },true);
+  refresh().then(ok=>{if(!ok)fetch("/api/management/session",{credentials:"same-origin",cache:"no-store"}).then(r=>r.json()).then(s=>{if(s.authenticated){orgView.hidden=false;$("public-view").hidden=true;}}).catch(()=>{});});
+})();
