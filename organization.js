@@ -190,18 +190,29 @@ export async function handleOrganizationRequest(request,env){
    if(conversationId&&!/^[a-f0-9]{32}$/i.test(conversationId))return fail("شناسه گفتگو معتبر نیست.");
    let conversation;
    if(conversationId){
-    conversation=await db.prepare("SELECT id,title,memory_summary,summary_message_count FROM org_chat_conversations WHERE id=? AND organization_id=? AND user_id=?").bind(conversationId,session.organization_id,session.user_id).first();
+    conversation=await db.prepare("SELECT id,title,memory_summary_ciphertext,summary_message_count FROM org_chat_conversations WHERE id=? AND organization_id=? AND user_id=?").bind(conversationId,session.organization_id,session.user_id).first();
     if(!conversation)return fail("گفتگو پیدا نشد یا به حساب شما تعلق ندارد.",404);
    }else{
     conversationId=randomHex(16);const now=Date.now();
-    await db.prepare("INSERT INTO org_chat_conversations (id,organization_id,user_id,title,memory_summary,summary_message_count,created_at,updated_at) VALUES (?,?,?,'گفتگوی تازه','',0,?,?)").bind(conversationId,session.organization_id,session.user_id,now,now).run();
-    conversation={id:conversationId,title:"گفتگوی تازه",memory_summary:"",summary_message_count:0};
+    await db.prepare("INSERT INTO org_chat_conversations (id,organization_id,user_id,title,memory_summary_ciphertext,summary_message_count,created_at,updated_at) VALUES (?,?,?,'گفتگوی تازه',NULL,0,?,?)").bind(conversationId,session.organization_id,session.user_id,now,now).run();
+    conversation={id:conversationId,title:"گفتگوی تازه",memory_summary_ciphertext:null,summary_message_count:0};
    }
-   if(!env.AI)return fail("موتور هوش مصنوعی هنوز فعال نیست.",503);
-   const recent=await db.prepare("SELECT role,content FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=? ORDER BY created_at DESC,id DESC LIMIT 24").bind(conversationId,session.organization_id,session.user_id).all();
-   const fullHistory=(recent.results||[]).reverse().map(m=>({role:m.role,content:String(m.content).slice(0,2500)}));
-   const history=fullHistory.slice(-12).map(m=>({role:m.role,content:m.content.slice(0,1800)}));
    if(!env.PATIENT_DATA_ENCRYPTION_KEY)return fail("کلید رمزگذاری حافظه گفتگو تنظیم نشده است.",503);
+   if(!env.AI)return fail("موتور هوش مصنوعی هنوز فعال نیست.",503);
+   const rateNow=Date.now();
+   const rate=await db.prepare("SELECT COUNT(*) AS total FROM org_chat_messages WHERE organization_id=? AND user_id=? AND role='user' AND created_at>?").bind(session.organization_id,session.user_id,rateNow-60000).first();
+   if(Number(rate?.total||0)>=8)return fail("برای جلوگیری از مصرف ناخواسته، در هر دقیقه حداکثر ۸ پیام مجاز است.",429,{"retry-after":"60"});
+   const daily=await db.prepare("SELECT COUNT(*) AS total FROM org_chat_messages WHERE organization_id=? AND user_id=? AND role='user' AND created_at>?").bind(session.organization_id,session.user_id,rateNow-86400000).first();
+   if(Number(daily?.total||0)>=300)return fail("سقف آزمایشی ۳۰۰ پیام در ۲۴ ساعت تکمیل شده است.",429);
+   const recent=await db.prepare("SELECT id,role,content_ciphertext FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=? ORDER BY created_at DESC,id DESC LIMIT 24").bind(conversationId,session.organization_id,session.user_id).all();
+   const fullHistory=[];
+   try{
+    for(const row of (recent.results||[]).reverse()){
+     const stored=await decryptPatientPayload(row.content_ciphertext,env,{organizationId:session.organization_id,recordId:row.id,purpose:"org_ai_chat_message"});
+     fullHistory.push({role:row.role,content:String(stored.content||"").slice(0,2500)});
+    }
+   }catch(_){return fail("خواندن پیام‌های قبلی به دلیل مشکل رمزگذاری ممکن نشد.",503);}
+   const history=fullHistory.slice(-12).map(m=>({role:m.role,content:m.content.slice(0,1800)}));
    let memorySummary="";
    if(conversation.memory_summary_ciphertext){
     try{const stored=await decryptPatientPayload(conversation.memory_summary_ciphertext,env,{organizationId:session.organization_id,recordId:conversationId,purpose:"org_ai_chat_memory_summary"});memorySummary=String(stored.summary||"");}
@@ -224,7 +235,7 @@ export async function handleOrganizationRequest(request,env){
    ];
    const priorCount=await db.prepare("SELECT COUNT(*) AS total FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=?").bind(conversationId,session.organization_id,session.user_id).first();
    const total=Number(priorCount?.total||0)+2;
-   if(total>=24&&total%24===0){
+   if(total-Number(conversation.summary_message_count||0)>=24){
     try{
      const sum=await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast",{messages:[{role:"system",content:"خلاصه فشرده و دقیق حافظه این گفتگو را به زبان دری بنویس. تصمیم‌ها، ترجیحات و کارهای باز را نگه‌دار؛ رمزها، اسرار و اطلاعات شناسایی مریضان را حذف کن. حداکثر ۱۲۰۰ حرف."},{role:"user",content:JSON.stringify({previousSummary:memorySummary,recentMessages:[...fullHistory,{role:"user",content:message},{role:"assistant",content:String(answer)}]}).slice(-16000)}],max_tokens:450,temperature:0.1});
      const summary=String(sum?.response||"").slice(0,1000);
@@ -234,8 +245,9 @@ export async function handleOrganizationRequest(request,env){
      }
     }catch(_){}
    }
+   writes.push(db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,'ai_chat_message_sent','ai_conversation',?,?,?,? WHERE EXISTS (SELECT 1 FROM org_chat_conversations WHERE id=? AND organization_id=? AND user_id=?)").bind(session.organization_id,session.user_id,conversationId,session.department_id,JSON.stringify({messageLength:message.length}),now,conversationId,session.organization_id,session.user_id));
    await db.batch(writes);
-   return json({ok:true,conversationId,title,answer:String(answer).slice(0,12000),saved:true});
+   return json({ok:true,conversationId,title,answer:String(answer).slice(0,2000),saved:true});
   }
 
   const patientResponse = await handlePatientApi(request, env, session, { db, json, fail, bodyJson, validText, randomHex, audit });
