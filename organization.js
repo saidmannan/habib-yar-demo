@@ -120,7 +120,15 @@ export async function handleOrganizationRequest(request,env){
    return json({authenticated:true,user:{id:s.user_id,username:s.username,displayName:s.display_name,role:s.role,departmentId:s.department_id,mustChangePassword:!!s.must_change_password},organization:{id:s.organization_id,name:s.organization_name}});
   }
   if(path==="/api/org/logout"&&method==="POST"){
-   const token=cookieValue(request);if(token)await db.prepare("UPDATE management_sessions SET revoked_at=? WHERE id_hash=? AND revoked_at IS NULL").bind(Date.now(),await sha256(token)).run();
+   const token=cookieValue(request);
+   if(token){
+    const revokedAt=Date.now(),tokenHash=await sha256(token);
+    await db.batch([
+     db.prepare("UPDATE management_sessions SET revoked_at=? WHERE id_hash=? AND revoked_at IS NULL").bind(revokedAt,tokenHash),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,created_at) SELECT organization_id,user_id,'logout','session',user_id,? FROM management_sessions WHERE id_hash=? AND revoked_at=?")
+      .bind(revokedAt,tokenHash,revokedAt)
+    ]);
+   }
    return json({ok:true},200,{"set-cookie":cookieHeader("",0)});
   }
   const session=await getSession(request,env);if(!session)return fail("برای این کار باید وارد پنل سازمانی شوید.",401);
