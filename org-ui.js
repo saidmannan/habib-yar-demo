@@ -689,6 +689,84 @@
     await refreshPatients();if(currentUser?.role==="department_manager")await loadTasks();
   }
 
+
+  let orgChatReady=false,orgChatConversationId="",orgChatReload=null;
+  async function initializeOrganizationChat(){
+    if(!chatCard)return;
+    const messages=$("messages"),chatForm=$("chat-form"),prompt=$("prompt"),send=$("send");
+    if(!messages||!chatForm||!prompt||!send)return;
+    if(!orgChatReady){
+      orgChatReady=true;
+      const toolbar=document.createElement("div");toolbar.style.cssText="display:grid;gap:8px;padding:10px 12px;border-bottom:1px solid #e5eee9;background:#f8fbf9";
+      const controls=document.createElement("div");controls.style.cssText="display:flex;gap:7px;align-items:center;flex-wrap:wrap";
+      const newButton=document.createElement("button");newButton.type="button";newButton.textContent="＋ گفتگوی تازه";newButton.style.cssText="border:0;border-radius:8px;padding:8px 11px;background:#0f766e;color:white;font:inherit;font-size:12px;font-weight:700";
+      const historyButton=document.createElement("button");historyButton.type="button";historyButton.textContent="گفتگوهای قبلی";historyButton.style.cssText="border:1px solid #d5e4dc;border-radius:8px;padding:8px 11px;background:white;color:#245447;font:inherit;font-size:12px";
+      const deleteButton=document.createElement("button");deleteButton.type="button";deleteButton.textContent="حذف این گفتگو";deleteButton.style.cssText="border:1px solid #f0d7d3;border-radius:8px;padding:8px 11px;background:#fff8f7;color:#a33b32;font:inherit;font-size:12px";
+      const status=document.createElement("small");status.textContent="گفتگوها به‌صورت خصوصی در حساب شما ذخیره می‌شوند.";status.style.cssText="color:#647b72;font-size:11px";
+      const list=document.createElement("div");list.hidden=true;list.style.cssText="display:grid;gap:5px;max-height:180px;overflow:auto";
+      controls.append(newButton,historyButton,deleteButton);toolbar.append(controls,list,status);chatCard.prepend(toolbar);
+      const renderMessages=rows=>{
+        messages.replaceChildren();
+        if(!rows.length){const welcome=document.createElement("div");welcome.className="message assistant";welcome.textContent="سلام! من دستیار هوشمند محیا هستم. گفتگوهای شما در همین حساب محفوظ می‌ماند.";messages.append(welcome);}
+        rows.forEach(row=>{const el=document.createElement("div");el.className="message "+row.role;el.textContent=row.content;messages.append(el);});
+        messages.scrollTop=messages.scrollHeight;
+      };
+      const loadConversation=async id=>{
+        const data=await api("/api/org/chat/messages?conversationId="+encodeURIComponent(id));
+        orgChatConversationId=id;renderMessages(data.messages||[]);
+        status.textContent="گفتگو ذخیره است؛ پس از خروج و ورود دوباره نیز باقی می‌ماند.";
+      };
+      const loadConversationList=async()=>{
+        const data=await api("/api/org/chat/conversations");list.replaceChildren();
+        (data.conversations||[]).forEach(conv=>{
+          const pick=document.createElement("button");pick.type="button";pick.textContent=conv.title||"گفتگوی بدون عنوان";pick.style.cssText="width:100%;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid #dce8e2;border-radius:8px;background:white;padding:8px;font:inherit;font-size:12px";
+          pick.addEventListener("click",async()=>{try{await loadConversation(conv.id);list.hidden=true;}catch(e){status.textContent=e.message;}});
+          list.append(pick);
+        });
+        if(!data.conversations?.length){const empty=document.createElement("small");empty.textContent="هنوز گفتگوی قبلی وجود ندارد.";list.append(empty);}
+        return data.conversations||[];
+      };
+      const createConversation=async()=>{
+        const data=await api("/api/org/chat/conversations",{method:"POST",body:JSON.stringify({})});
+        orgChatConversationId=data.conversation.id;renderMessages([]);await loadConversationList();status.textContent="گفتگوی تازه آماده است.";
+      };
+      orgChatReload=async()=>{
+        const conversations=await loadConversationList();
+        if(conversations.length)await loadConversation(conversations[0].id);
+        else await createConversation();
+      };
+      newButton.addEventListener("click",async()=>{try{await createConversation();list.hidden=true;}catch(e){status.textContent=e.message;}});
+      historyButton.addEventListener("click",async()=>{try{await loadConversationList();list.hidden=!list.hidden;}catch(e){status.textContent=e.message;}});
+      deleteButton.addEventListener("click",async()=>{
+        if(!orgChatConversationId)return;
+        if(!window.confirm("این گفتگو و پیام‌های آن برای همیشه حذف شود؟"))return;
+        try{await api("/api/org/chat/conversations/"+orgChatConversationId,{method:"DELETE"});orgChatConversationId="";await orgChatReload();}
+        catch(e){status.textContent=e.message;}
+      });
+      const sendOrganizationMessage=async value=>{
+        const clean=String(value||"").trim();if(!clean)return;
+        prompt.value="";prompt.disabled=true;send.disabled=true;status.textContent="در حال دریافت پاسخ و ذخیره گفتگو…";
+        try{
+          const data=await api("/api/org/chat/send",{method:"POST",body:JSON.stringify({conversationId:orgChatConversationId||null,message:clean})});
+          orgChatConversationId=data.conversationId;
+          const historyData=await api("/api/org/chat/messages?conversationId="+encodeURIComponent(orgChatConversationId));
+          renderMessages(historyData.messages||[]);await loadConversationList();status.textContent="پیام و پاسخ با موفقیت ذخیره شد.";
+        }catch(e){status.textContent=e.message||"ذخیره گفتگو انجام نشد.";}
+        finally{prompt.disabled=false;send.disabled=false;prompt.focus();}
+      };
+      chatForm.addEventListener("submit",event=>{
+        if(!currentUser)return;
+        event.preventDefault();event.stopImmediatePropagation();sendOrganizationMessage(prompt.value);
+      },true);
+      $("suggestions")?.addEventListener("click",event=>{
+        if(!currentUser)return;
+        const button=event.target.closest("button[data-question]");if(!button)return;
+        event.preventDefault();event.stopImmediatePropagation();sendOrganizationMessage(button.dataset.question);
+      },true);
+    }
+    try{await orgChatReload();}catch(e){const status=chatCard.querySelector("small");if(status)status.textContent=e.message||"تاریخچه گفتگو بارگذاری نشد.";}
+  }
+
   function enterModuleView(){
     const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=true;
     const heading=orgView.querySelector(".org-heading");if(heading)heading.hidden=true;
@@ -731,7 +809,7 @@
       const heading=document.createElement("strong");heading.textContent="چت با هوش مصنوعی";
       const intro=document.createElement("p");intro.textContent="برای گفتگو با دستیار هوشمند پیام خود را بنویسید.";
       detail.append(heading,intro);if(chatCard){showChatCard();detail.append(chatCard);}
-      addModuleBackButton();return;
+      addModuleBackButton();initializeOrganizationChat();return;
     }
     if(chatCard)hideChatCard();
     if((card.dataset.module||"").includes("گدام")){await openInventory();addModuleBackButton();return;}
