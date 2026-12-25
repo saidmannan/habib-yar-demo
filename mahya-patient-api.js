@@ -28,6 +28,9 @@ async function hasGrant(db, session, patientId) {
 
 async function canAccessPatient(db, session, patientId) {
   if (session.role === "owner") return true;
+  // General managers have organization-wide operational oversight, never clinical access,
+  // even if an exceptional patient grant exists for their user account.
+  if (session.role === "general_manager") return false;
   const grant = await hasGrant(db, session, patientId);
   if (grant) return true;
   // Creator-based access is limited to the active reception department.
@@ -340,7 +343,8 @@ export async function handlePatientApi(request, env, session, helpers) {
 
   const recordsMatch = path.match(/^\/api\/org\/encounters\/([a-f0-9]{32})\/records$/i);
   if (recordsMatch && (method === "GET" || method === "POST")) {
-    if (!["department_manager", "owner", "general_manager"].includes(session.role)) return fail("دسترسی به یادداشت‌های بالینی مجاز نیست.", 403);
+    if (!["department_manager", "owner"].includes(session.role)) return fail("دسترسی به یادداشت‌های بالینی مجاز نیست.", 403);
+    if (method === "POST" && session.role === "owner") return fail("دسترسی مالک به معلومات بالینی فقط خواندنی است.", 403);
     const encounterId = recordsMatch[1];
     const encounter = await db.prepare(
       "SELECT id,patient_id,assigned_department_id FROM patient_encounters WHERE id=? AND organization_id=?"
