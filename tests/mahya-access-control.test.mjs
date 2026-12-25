@@ -236,3 +236,37 @@ test("HR, operations, ward, and doctor-schedule mutations commit audit records a
   }
   assert.ok(doctors.includes("WHERE EXISTS (SELECT 1 FROM doctor_schedules"));
 });
+
+
+test("password and manager-account changes commit revocation and audit together", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const passwordStart = organization.indexOf('if(path==="/api/org/change-password"');
+  const passwordEnd = organization.indexOf('if(session.must_change_password)', passwordStart);
+  const password = organization.slice(passwordStart, passwordEnd);
+  assert.ok(password.includes("await db.batch(["));
+  assert.ok(password.includes("UPDATE management_sessions SET revoked_at"));
+  assert.ok(password.includes("INSERT INTO audit_logs"));
+  assert.ok(password.includes("password_changed"));
+
+  const accountActions = [
+    ["general_manager_created", 'if(path==="/api/org/general-managers"&&method==="POST")'],
+    ["general_manager_updated", "const generalManagerMatch="],
+    ["department_manager_created", 'if(path==="/api/org/users"&&method==="POST")'],
+    ["department_manager_updated", "const match=path.match(/^\\/api\\/org\\/users/"]
+  ];
+  for (const [action, marker] of accountActions) {
+    const start = organization.indexOf(marker);
+    assert.notEqual(start, -1, "missing account route for " + action);
+    const next = organization.indexOf("\\n  if(", start + marker.length);
+    const block = organization.slice(start, next === -1 ? undefined : next);
+    assert.ok(block.includes("INSERT INTO audit_logs"), "missing audit insert for " + action);
+    assert.ok(block.includes(action), "missing audit action " + action);
+    if (action.endsWith("_updated")) assert.ok(block.includes("await db.batch(statements)"), "account update and session revocation must be batched");
+  }
+
+  const appointmentsStart = organization.indexOf('if(path.startsWith("/api/org/appointments"))');
+  const appointmentsEnd = organization.indexOf('if(path.startsWith("/api/org/doctors/schedule"))', appointmentsStart);
+  const appointments = organization.slice(appointmentsStart, appointmentsEnd);
+  assert.ok(appointments.includes("appointment_status_changed"));
+  assert.match(appointments, /UPDATE doctor_appointments[\\s\\S]*?INSERT INTO audit_logs[\\s\\S]*?WHERE EXISTS \\(SELECT 1 FROM doctor_appointments/);
+});
