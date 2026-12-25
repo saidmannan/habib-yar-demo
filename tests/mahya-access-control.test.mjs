@@ -542,7 +542,7 @@ test("appointment UI selects an accessible patient record and provides an explic
   assert.match(orgUi, /بازگشت به بخش قبلی/);
 });
 
-\ntest("patient search is tenant-scoped and uses keyed HMAC blind indexes", () => {
+test("patient search is tenant-scoped and uses keyed HMAC blind indexes", () => {
   assert.match(patientApi, /patient_search_index/);
   assert.match(patientApi, /patientSearchHash/);
   assert.match(patientApi, /HMAC/);
