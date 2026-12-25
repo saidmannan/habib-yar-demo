@@ -356,7 +356,7 @@ export async function handlePatientApi(request, env, session, helpers) {
     if (method === "GET") {
       const rows = await db.prepare(
         "SELECT id,record_type,payload_ciphertext,status,signed_at,created_at,department_id FROM clinical_records WHERE organization_id=? AND encounter_id=? AND (?=1 OR department_id=?) ORDER BY created_at"
-      ).bind(session.organization_id, encounterId, granted ? 1 : 0, session.department_id).all();
+      ).bind(session.organization_id, encounterId, granted || session.role === "owner" ? 1 : 0, session.department_id).all();
       const records = [];
       for (const row of rows.results || []) {
         records.push({
