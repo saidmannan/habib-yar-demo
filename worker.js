@@ -342,7 +342,24 @@ export default {
     }
 
     if (url.pathname === "/api/health") {
-      return json({ ok: true, clinic: CLINIC.name, demo: true, licenseRequired: env.ENFORCE_LICENSE === "true", bootstrapConfigured: Boolean(env.ORG_BOOTSTRAP_SECRET) });
+      let organizationDatabaseReady = null;
+      if (env.ORG_DB) {
+        try {
+          const schema = await env.ORG_DB.prepare("SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('organizations','departments','users','management_sessions','audit_logs','department_documents','patients','patient_encounters','clinical_records','workflow_tasks','patient_timeline_events','patient_access_grants','login_rate_limits','finance_accounts','finance_entries','finance_invoices','finance_payments','inventory_items','inventory_movements','hr_staff_records','organization_operation_records','pharmacy_items','pharmacy_movements','doctor_schedules','doctor_appointments','hr_attendance','hr_leave_requests','ward_beds')").first();
+          organizationDatabaseReady = Number(schema?.table_count || 0) === 28;
+        } catch (_) {
+          organizationDatabaseReady = false;
+        }
+      }
+      return json({
+        ok: true,
+        clinic: CLINIC.name,
+        demo: true,
+        licenseRequired: env.ENFORCE_LICENSE === "true",
+        bootstrapConfigured: Boolean(env.ORG_BOOTSTRAP_SECRET),
+        organizationDatabaseConfigured: Boolean(env.ORG_DB),
+        organizationDatabaseReady
+      });
     }
 
     if (url.pathname === "/api/chat" && request.method === "POST") {
