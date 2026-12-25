@@ -189,6 +189,68 @@
     form.addEventListener("submit",async event=>{event.preventDefault();submit.disabled=true;status.textContent="در حال ثبت…";try{await api("/api/org/inventory",{method:"POST",body:JSON.stringify({name:name.value,sku:sku.value,unit:unit.value,quantity:qty.value,minQuantity:min.value})});form.reset();qty.value="0";min.value="0";status.textContent="جنس با موفقیت ثبت شد.";await refreshInventory();}catch(e){status.textContent=e.message;}finally{submit.disabled=false;}});
     await refreshInventory();
   }
+
+  async function openFinanceWorkspace(){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const heading=document.createElement("strong");heading.textContent="مالی و حسابداری — صندوق و ثبت عواید و مصارف";
+    const intro=document.createElement("p");intro.textContent="ثبت حساب‌های صندوق، عواید و مصارف با تفکیک افغانی و دالر. هر ثبت پس از ذخیره در دفتر مالی باقی می‌ماند.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
+    const accounts=document.createElement("div");accounts.style.cssText="display:grid;gap:7px";
+    const totals=document.createElement("div");totals.style.cssText="display:grid;gap:6px;padding:10px;background:#f4f8f6;border-radius:10px";
+    const accountForm=document.createElement("form");accountForm.style.cssText="display:grid;grid-template-columns:2fr 1fr auto;gap:7px";
+    const accountName=document.createElement("input");accountName.placeholder="نام حساب (مثلاً صندوق اصلی)";accountName.required=true;accountName.maxLength=80;
+    const accountCurrency=document.createElement("select");for(const [v,l] of [["AFN","افغانی"],["USD","دالر"]]){const o=document.createElement("option");o.value=v;o.textContent=l;accountCurrency.append(o);}
+    const addAccount=document.createElement("button");addAccount.type="submit";addAccount.textContent="ساخت حساب";
+    accountForm.append(accountName,accountCurrency,addAccount);
+    const entryForm=document.createElement("form");entryForm.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const type=document.createElement("select");for(const [v,l] of [["income","عواید"],["expense","مصارف"]]){const o=document.createElement("option");o.value=v;o.textContent=l;type.append(o);}
+    const account=document.createElement("select");account.required=true;
+    const category=document.createElement("input");category.placeholder="کتگوری (مثلاً فیس معاینه)";category.required=true;category.maxLength=80;
+    const amount=document.createElement("input");amount.type="number";amount.min="0.01";amount.step="0.01";amount.placeholder="مبلغ";amount.required=true;
+    const currency=document.createElement("select");for(const [v,l] of [["AFN","افغانی"],["USD","دالر"]]){const o=document.createElement("option");o.value=v;o.textContent=l;currency.append(o);}
+    const reference=document.createElement("input");reference.placeholder="شماره رسید/مرجع (اختیاری)";reference.maxLength=100;
+    const description=document.createElement("input");description.placeholder="توضیحات (اختیاری)";description.maxLength=500;
+    const save=document.createElement("button");save.type="submit";save.textContent="ثبت در دفتر مالی";save.style.gridColumn="1/-1";
+    entryForm.append(type,account,category,amount,currency,reference,description,save);
+    const entriesTitle=document.createElement("strong");entriesTitle.textContent="آخرین ثبت‌های مالی";
+    const entries=document.createElement("div");entries.style.cssText="display:grid;gap:7px";
+    detail.append(heading,intro,status,accountForm,accounts,totals,entryForm,entriesTitle,entries);
+    const fieldStyle="min-width:0;width:100%;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";
+    [accountName,accountCurrency,type,account,category,amount,currency,reference,description].forEach(x=>x.style.cssText=fieldStyle);
+    [addAccount,save].forEach(x=>x.style.cssText="border:0;border-radius:8px;padding:9px 12px;background:#18785f;color:white;font:inherit;font-size:11px");
+    const refresh=async()=>{
+      try{
+        const [a,e]=await Promise.all([api("/api/org/finance/accounts"),api("/api/org/finance/entries")]);
+        accounts.replaceChildren();account.replaceChildren();
+        if(!a.accounts.length){const empty=document.createElement("small");empty.textContent="هنوز حساب صندوق نساخته‌اید.";accounts.append(empty);}
+        a.accounts.forEach(item=>{
+          const line=document.createElement("div");line.style.cssText="padding:8px;border:1px solid #e2ece7;border-radius:8px;font-size:11px";
+          line.textContent=item.name+" · "+(item.currency==="AFN"?"افغانی":"دالر")+" · بیلانس: "+(Number(item.balance_minor)/100).toFixed(2);
+          accounts.append(line);
+          if(item.active){const o=document.createElement("option");o.value=item.id;o.textContent=item.name+" ("+item.currency+")";o.dataset.currency=item.currency;account.append(o);}
+        });
+        if(!account.options.length){const o=document.createElement("option");o.value="";o.textContent="ابتدا یک حساب بسازید";account.append(o);}
+        const currencyTotals={AFN:{income:0,expense:0},USD:{income:0,expense:0}};
+        e.totals.forEach(t=>{if(currencyTotals[t.currency]){currencyTotals[t.currency].income=Number(t.income_minor||0)/100;currencyTotals[t.currency].expense=Number(t.expense_minor||0)/100;}});
+        totals.replaceChildren();
+        for(const c of ["AFN","USD"]){const t=currencyTotals[c],line=document.createElement("p");line.style.cssText="margin:0;font-size:11px";line.textContent=(c==="AFN"?"افغانی":"دالر")+" — عواید: "+t.income.toFixed(2)+" | مصارف: "+t.expense.toFixed(2)+" | خالص: "+(t.income-t.expense).toFixed(2);totals.append(line);}
+        entries.replaceChildren();
+        if(!e.entries.length){const empty=document.createElement("small");empty.textContent="هنوز ثبت مالی وجود ندارد.";entries.append(empty);}
+        e.entries.forEach(item=>{const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:9px;padding:9px;display:grid;gap:4px";
+          const label=document.createElement("strong");label.textContent=(item.entry_type==="income"?"عواید":"مصارف")+" · "+item.category+" · "+(Number(item.amount_minor)/100).toFixed(2)+" "+item.currency;label.style.fontSize="11px";
+          const meta=document.createElement("small");meta.textContent=item.account_name+" · "+new Date(item.created_at).toLocaleString()+" · "+(item.reference||"بدون شماره مرجع");meta.style.color="#71877f";
+          const note=document.createElement("p");note.textContent=item.description||"";note.style.cssText="font-size:11px;margin:0";
+          row.append(label,meta,note);entries.append(row);
+        });
+        status.textContent="دفتر مالی تازه شد.";
+      }catch(err){status.textContent=err.message;}
+    };
+    accountForm.addEventListener("submit",async event=>{event.preventDefault();addAccount.disabled=true;try{await api("/api/org/finance/accounts",{method:"POST",body:JSON.stringify({name:accountName.value.trim(),currency:accountCurrency.value})});accountForm.reset();await refresh();}catch(e){status.textContent=e.message;}finally{addAccount.disabled=false;}});
+    account.addEventListener("change",()=>{const selected=account.options[account.selectedIndex];if(selected?.dataset.currency)currency.value=selected.dataset.currency;});
+    entryForm.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/finance/entries",{method:"POST",body:JSON.stringify({type:type.value,accountId:account.value,category:category.value.trim(),amount:Number(amount.value),currency:currency.value,reference:reference.value.trim(),description:description.value.trim()})});entryForm.reset();await refresh();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+    await refresh();
+  }
+
   async function openPatientWorkspace(code){
     const detail=$("module-detail");if(!detail)return;
     detail.replaceChildren();
@@ -322,7 +384,7 @@
     const detail=$("module-detail");if(!detail)return;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
-    if(["reception","doctors","nursing","laboratory","radiology","pharmacy","finance"].includes(code)){openPatientWorkspace(code);return;}
+    if(code==="finance"){openFinanceWorkspace();return;}if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){openPatientWorkspace(code);return;}
     detail.replaceChildren();const heading=document.createElement("strong"),paragraph=document.createElement("p");heading.textContent=card.dataset.module||"بخش انتخاب‌شده";paragraph.textContent=card.dataset.detail||"برای این بخش توضیحات بیشتری ثبت نشده است.";detail.append(heading,paragraph);
   }
 
