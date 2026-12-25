@@ -562,3 +562,17 @@ test("appointment UI searches and selects a patient and can register a new one",
   assert.match(orgUi, /\/api\/org\/reception\/intakes/);
   assert.match(orgUi, /selectedPatientNumber/);
 });
+
+test("legacy patient search reindex is owner-only, paginated, decrypts identities and writes bounded blind-index batches", () => {
+  assert.ok(patientApi.includes('path==="/api/org/patients/search/reindex" && method==="POST"'));
+  assert.match(patientApi, /session\.role!=="owner"/);
+  assert.match(patientApi, /NOT EXISTS \(SELECT 1 FROM patient_search_index/);
+  assert.match(patientApi, /await readIdentity\(row,env,session\)/);
+  assert.match(patientApi, /offset\+=80/);
+  assert.match(patientApi, /nextCursor:last,complete:/);
+});
+test("owner UI can run the legacy patient search reindex until all pages complete", () => {
+  assert.match(orgUi, /بازسازی جست‌وجوی پرونده‌های قبلی/);
+  assert.match(orgUi, /patients\/search\/reindex\?after=/);
+  assert.match(orgUi, /if\(result\.complete\)break/);
+});

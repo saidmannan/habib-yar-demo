@@ -586,6 +586,11 @@
     const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#9a5b18;margin:6px 0";
     const panel=document.createElement("div");panel.style.cssText="display:grid;gap:10px;margin-top:12px";
     detail.append(heading,intro,status,panel);
+    if(currentUser?.role==="owner"){
+      const reindex=document.createElement("button");reindex.type="button";reindex.textContent="بازسازی جست‌وجوی پرونده‌های قبلی";reindex.style.cssText="border:1px solid #b8d6c9;border-radius:8px;padding:9px 12px;background:#eff8f3;color:#17644f;font:inherit;font-size:11px";
+      reindex.addEventListener("click",async()=>{reindex.disabled=true;let cursor="",total=0;try{for(;;){const result=await api("/api/org/patients/search/reindex?after="+encodeURIComponent(cursor),{method:"POST"});total+=result.indexed||0;status.textContent="شاخص‌گذاری پرونده‌های قبلی: "+total+" پرونده…";cursor=result.nextCursor||cursor;if(result.complete)break;if(!result.nextCursor||result.nextCursor===cursor&&!(result.indexed>0))throw new Error("ادامه شاخص‌گذاری متوقف شد؛ دوباره تلاش کنید.");}status.textContent="بازسازی تمام شد؛ "+total+" پرونده برای جست‌وجو آماده شد. حالا با حساب پذیرش احمد را جست‌وجو کنید.";}catch(e){status.textContent="شاخص‌گذاری کامل نشد: "+e.message;}finally{reindex.disabled=false;}});
+      detail.insertBefore(reindex,panel);
+    }
     const makeField=(placeholder,type="text")=>{const el=document.createElement("input");el.placeholder=placeholder;el.type=type;el.style.cssText="min-width:0;width:100%;padding:10px;border:1px solid #dce8e4;border-radius:9px;font:inherit;font-size:12px";return el;};
     const makeButton=(label)=>{const el=document.createElement("button");el.type="button";el.textContent=label;el.style.cssText="border:0;border-radius:8px;padding:9px 12px;background:#0f766e;color:white;font:inherit;font-size:11px";return el;};
     const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";

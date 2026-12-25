@@ -201,6 +201,23 @@ export async function handlePatientApi(request, env, session, helpers) {
     return json({ok:true,id:patientId,patientNumber,encounterId,encounterNumber,assignedDoctor:intake.assignedDoctor,room:intake.room,queued:!intake.assignedDoctor},201);
   }
 
+  if(path==="/api/org/patients/search/reindex" && method==="POST"){
+    if(session.role!=="owner")return fail("بازسازی شاخص جست‌وجو فقط برای مالک سازمان مجاز است.",403);
+    const after=clean(url.searchParams.get("after"));
+    if(after&&!validId(after))return fail("نشانگر ادامه معتبر نیست.");
+    const rows=await db.prepare("SELECT p.id,p.patient_number,p.identity_ciphertext FROM patients p WHERE p.organization_id=? AND p.id>? AND NOT EXISTS (SELECT 1 FROM patient_search_index si WHERE si.organization_id=p.organization_id AND si.patient_id=p.id AND si.index_type='patient_number') ORDER BY p.id ASC LIMIT 10")
+      .bind(session.organization_id,after).all();
+    let indexed=0;
+    for(const row of rows.results||[]){
+      const identity=await readIdentity(row,env,session);
+      const statements=await patientSearchStatements(db,env,session,row.id,identity,row.patient_number);
+      for(let offset=0;offset<statements.length;offset+=80)await db.batch(statements.slice(offset,offset+80));
+      indexed++;
+    }
+    const last=(rows.results||[]).at(-1)?.id||after;
+    await audit(db,session.organization_id,session.user_id,"patient_search_reindex_batch","patient",null,null,{indexed,complete:(rows.results||[]).length<10});
+    return json({indexed,nextCursor:last,complete:(rows.results||[]).length<10});
+  }
   if(path==="/api/org/patients/search" && method==="GET"){
     if(!["department_manager","owner"].includes(session.role)||(session.role==="department_manager"&&!CLINICAL_DEPARTMENTS.has(code)))return fail("اجازه جست‌وجوی پرونده‌ها را ندارید.",403);
     const raw=clean(url.searchParams.get("q")).slice(0,80),normalized=normalizePatientSearch(raw);if(normalized.length<2)return json({patients:[]});
