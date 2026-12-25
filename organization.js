@@ -260,7 +260,7 @@ export async function handleOrganizationRequest(request,env){
    }
    if(path==="/api/org/hr/attendance"&&method==="POST"){
     const b=await bodyJson(request);
-    if(!validText(b.staffId,32,32)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.workDate||"")||!["present","absent","late","leave"].includes(b.status))return fail("کارمند، تاریخ و وضعیت حاضری را درست انتخاب کنید.");
+    if(!validText(b.staffId,32,32)||!/^\d{4}-\d{2}-\d{2}$/.test(b.workDate||"")||!["present","absent","late","leave"].includes(b.status))return fail("کارمند، تاریخ و وضعیت حاضری را درست انتخاب کنید.");
     const staff=await db.prepare("SELECT id FROM hr_staff_records WHERE id=? AND organization_id=? AND status='active'").bind(b.staffId,session.organization_id).first();
     if(!staff)return fail("کارمند فعال پیدا نشد.",404);
     const id=randomHex(16),createdAt=Date.now();
@@ -275,7 +275,7 @@ export async function handleOrganizationRequest(request,env){
    }
    if(path==="/api/org/hr/leaves"&&method==="POST"){
     const b=await bodyJson(request);
-    if(!validText(b.staffId,32,32)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.startDate||"")||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.endDate||"")||b.endDate<b.startDate)return fail("کارمند و تاریخ شروع و ختم رخصتی را درست وارد کنید.");
+    if(!validText(b.staffId,32,32)||!/^\d{4}-\d{2}-\d{2}$/.test(b.startDate||"")||!/^\d{4}-\d{2}-\d{2}$/.test(b.endDate||"")||b.endDate<b.startDate)return fail("کارمند و تاریخ شروع و ختم رخصتی را درست وارد کنید.");
     const staff=await db.prepare("SELECT id FROM hr_staff_records WHERE id=? AND organization_id=? AND status='active'").bind(b.staffId,session.organization_id).first();
     if(!staff)return fail("کارمند فعال پیدا نشد.",404);
     if(b.reason!==undefined&&!validText(b.reason,1,300))return fail("دلیل رخصتی معتبر نیست.");
@@ -284,7 +284,7 @@ export async function handleOrganizationRequest(request,env){
     await audit(db,session.organization_id,session.user_id,"hr_leave_requested","hr_leave",id,session.department_id);
     return json({ok:true,id},201);
    }
-   const leaveMatch=path.match(/^\\/api\\/org\\/hr\\/leaves\\/([a-f0-9]{32})$/i);
+   const leaveMatch=path.match(/^\/api\/org\/hr\/leaves\/([a-f0-9]{32})$/i);
    if(leaveMatch&&method==="PATCH"){
     const b=await bodyJson(request);
     if(!["approved","rejected"].includes(b.status))return fail("وضعیت بررسی رخصتی معتبر نیست.");
