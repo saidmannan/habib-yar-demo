@@ -318,6 +318,7 @@
   }
 
   function showModule(card){
+    if(currentUser?.role==="department_manager"&&card.hidden)return;
     const detail=$("module-detail");if(!detail)return;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
