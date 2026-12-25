@@ -143,9 +143,9 @@ export async function handlePatientApi(request, env, session, helpers) {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
       return fail("مدت دسترسی باید بین ۱ تا ۱۴۴۰ دقیقه باشد.");
     }
-    const target = await db.prepare("SELECT id,active FROM users WHERE id=? AND organization_id=?")
+    const target = await db.prepare("SELECT u.id FROM users u JOIN departments d ON d.id=u.department_id AND d.organization_id=u.organization_id WHERE u.id=? AND u.organization_id=? AND u.active=1 AND u.role='department_manager' AND d.active=1 AND d.code IN ('doctors','nursing','laboratory','radiology','pharmacy','reception')")
       .bind(body.userId, session.organization_id).first();
-    if (!target || !target.active) return fail("حساب کاربری فعال در این سازمان پیدا نشد.", 404);
+    if (!target) return fail("دسترسی استثنایی فقط برای مدیر فعال یکی از بخش‌های بالینی مجاز است.", 404);
     const grantId = randomHex(16), createdAt = now(), expiresAt = createdAt + minutes * 60000;
     const timeline = await timelineStatement(db, session, env, randomHex, patientId, null, "access_granted", null,
       { targetUserId: body.userId, durationMinutes: minutes, reasonCode: body.reason },
