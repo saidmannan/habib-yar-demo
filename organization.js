@@ -858,5 +858,5 @@ export async function handleOrganizationRequest(request,env){
   }
 
   return fail("مسیر درخواستی سازمانی پیدا نشد.",404);
- }catch(_error){console.error("Organization API failure",path,_error);return fail("در پردازش درخواست سازمانی خطای داخلی رخ داد. لطفاً دوباره کوشش کنید.",500);}
+ }catch(_error){return fail("در پردازش درخواست سازمانی خطای داخلی رخ داد. لطفاً دوباره کوشش کنید.",500);}
 }
