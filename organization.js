@@ -216,6 +216,47 @@ export async function handleOrganizationRequest(request,env){
    return json({ok:true});
   }
 
+
+  const financeAccess=canManage||(session.role==="department_manager"&&session.department_id===session.organization_id+":finance");
+  if(path.startsWith("/api/org/finance/")){
+   if(!financeAccess)return fail("دسترسی به امور مالی مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS finance_accounts (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, currency TEXT NOT NULL CHECK(currency IN ('AFN','USD')), active INTEGER NOT NULL DEFAULT 1, created_by TEXT, created_at INTEGER NOT NULL, UNIQUE(organization_id,name,currency))").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS finance_entries (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, account_id TEXT NOT NULL, entry_type TEXT NOT NULL CHECK(entry_type IN ('income','expense')), category TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor>0), currency TEXT NOT NULL CHECK(currency IN ('AFN','USD')), reference TEXT, description TEXT, created_by TEXT, created_at INTEGER NOT NULL, FOREIGN KEY(account_id) REFERENCES finance_accounts(id))").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS finance_entries_org_created ON finance_entries(organization_id,created_at DESC)").run();
+   if(path==="/api/org/finance/accounts"&&method==="GET"){
+    const accounts=await db.prepare("SELECT a.id,a.name,a.currency,a.active,a.created_at,COALESCE(SUM(CASE WHEN e.entry_type='income' THEN e.amount_minor WHEN e.entry_type='expense' THEN -e.amount_minor ELSE 0 END),0) AS balance_minor FROM finance_accounts a LEFT JOIN finance_entries e ON e.account_id=a.id AND e.organization_id=a.organization_id WHERE a.organization_id=? GROUP BY a.id ORDER BY a.name").bind(session.organization_id).all();
+    return json({accounts:accounts.results||[]});
+   }
+   if(path==="/api/org/finance/accounts"&&method==="POST"){
+    const b=await bodyJson(request),name=String(b.name||"").trim(),currency=b.currency;
+    if(!validText(name,2,80)||!["AFN","USD"].includes(currency))return fail("نام حساب و واحد پول معتبر را وارد کنید.");
+    const id=randomHex(16),createdAt=Date.now();
+    try{await db.prepare("INSERT INTO finance_accounts (id,organization_id,name,currency,active,created_by,created_at) VALUES (?,?,?, ?,1,?,?)").bind(id,session.organization_id,name,currency,session.user_id,createdAt).run();}
+    catch(e){if(String(e).includes("UNIQUE"))return fail("این حساب با همین واحد پول قبلاً ساخته شده است.",409);throw e;}
+    await audit(db,session.organization_id,session.user_id,"finance_account_created","finance_account",id,session.department_id,{currency});
+    return json({ok:true,id},201);
+   }
+   if(path==="/api/org/finance/entries"&&method==="GET"){
+    const rows=await db.prepare("SELECT e.id,e.account_id,a.name AS account_name,e.entry_type,e.category,e.amount_minor,e.currency,e.reference,e.description,e.created_at FROM finance_entries e JOIN finance_accounts a ON a.id=e.account_id AND a.organization_id=e.organization_id WHERE e.organization_id=? ORDER BY e.created_at DESC LIMIT 100").bind(session.organization_id).all();
+    const totals=await db.prepare("SELECT currency,SUM(CASE WHEN entry_type='income' THEN amount_minor ELSE 0 END) AS income_minor,SUM(CASE WHEN entry_type='expense' THEN amount_minor ELSE 0 END) AS expense_minor FROM finance_entries WHERE organization_id=? GROUP BY currency").bind(session.organization_id).all();
+    return json({entries:rows.results||[],totals:totals.results||[]});
+   }
+   if(path==="/api/org/finance/entries"&&method==="POST"){
+    const b=await bodyJson(request),type=b.type,category=String(b.category||"").trim(),currency=b.currency;
+    const amount=Number(b.amount);
+    if(!["income","expense"].includes(type)||!validText(category,2,80)||!["AFN","USD"].includes(currency)||!Number.isFinite(amount)||amount<=0||amount>100000000||Math.round(amount*100)!==amount*100)return fail("نوع، کتگوری، واحد پول و مبلغ را درست وارد کنید؛ مبلغ تا دو رقم اعشار مجاز است.");
+    const account=await db.prepare("SELECT id,currency FROM finance_accounts WHERE id=? AND organization_id=? AND active=1").bind(b.accountId,session.organization_id).first();
+    if(!account)return fail("حساب فعال پیدا نشد.",404);
+    if(account.currency!==currency)return fail("واحد پول ثبت با واحد پول حساب مطابقت ندارد.");
+    if(b.reference!==undefined&&!validText(b.reference,1,100))return fail("شماره مرجع معتبر نیست.");
+    if(b.description!==undefined&&(!validText(b.description,1,500)))return fail("توضیحات معتبر نیست.");
+    const id=randomHex(16),createdAt=Date.now(),minor=Math.round(amount*100);
+    await db.prepare("INSERT INTO finance_entries (id,organization_id,account_id,entry_type,category,amount_minor,currency,reference,description,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,account.id,type,category,minor,currency,b.reference?b.reference.trim():null,b.description?b.description.trim():null,session.user_id,createdAt).run();
+    await audit(db,session.organization_id,session.user_id,type==="income"?"finance_income_recorded":"finance_expense_recorded","finance_entry",id,session.department_id,{amountMinor:minor,currency,category});
+    return json({ok:true,id},201);
+   }
+   return fail("مسیر مالی پیدا نشد.",404);
+  }
   if(path==="/api/org/inventory"&&(method==="GET"||method==="POST")){
    const logisticsId=session.organization_id+":logistics";
    if(session.role==="department_manager"&&session.department_id!==logisticsId)return fail("دسترسی شما به گدام و تدارکات مجاز نیست.",403);
