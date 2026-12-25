@@ -447,13 +447,22 @@
     entryForm.append(type,account,category,amount,currency,reference,description,save);
     const entriesTitle=document.createElement("strong");entriesTitle.textContent="آخرین ثبت‌های مالی";
     const entries=document.createElement("div");entries.style.cssText="display:grid;gap:7px";
-    detail.append(heading,intro,status,accountForm,accounts,totals,entryForm,entriesTitle,entries);
+    const invoiceTitle=document.createElement("strong");invoiceTitle.textContent="فاکتور و دریافت پرداخت";
+    const invoiceForm=document.createElement("form");invoiceForm.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const invoiceCategory=document.createElement("input");invoiceCategory.placeholder="شرح فاکتور";invoiceCategory.required=true;
+    const invoiceAmount=document.createElement("input");invoiceAmount.type="number";invoiceAmount.min="0.01";invoiceAmount.step="0.01";invoiceAmount.placeholder="مبلغ فاکتور";invoiceAmount.required=true;
+    const invoiceCurrency=document.createElement("select");for(const [v,l] of [["AFN","افغانی"],["USD","دالر"]]){const o=document.createElement("option");o.value=v;o.textContent=l;invoiceCurrency.append(o);}
+    const invoicePatient=document.createElement("input");invoicePatient.placeholder="شماره پرونده (اختیاری)";
+    const invoiceSave=document.createElement("button");invoiceSave.type="submit";invoiceSave.textContent="ایجاد فاکتور";invoiceSave.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:9px;background:#18785f;color:white;font:inherit";
+    invoiceForm.append(invoiceCategory,invoiceAmount,invoiceCurrency,invoicePatient,invoiceSave);
+    const invoices=document.createElement("div");invoices.style.cssText="display:grid;gap:7px";
+    detail.append(heading,intro,status,accountForm,accounts,totals,entryForm,entriesTitle,entries,invoiceTitle,invoiceForm,invoices);
     const fieldStyle="min-width:0;width:100%;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";
-    [accountName,accountCurrency,type,account,category,amount,currency,reference,description].forEach(x=>x.style.cssText=fieldStyle);
-    [addAccount,save].forEach(x=>x.style.cssText="border:0;border-radius:8px;padding:9px 12px;background:#18785f;color:white;font:inherit;font-size:11px");
+    [accountName,accountCurrency,type,account,category,amount,currency,reference,description,invoiceCategory,invoiceAmount,invoiceCurrency,invoicePatient].forEach(x=>x.style.cssText=fieldStyle);
+    [addAccount,save,invoiceSave].forEach(x=>x.style.cssText="border:0;border-radius:8px;padding:9px 12px;background:#18785f;color:white;font:inherit;font-size:11px");
     const refresh=async()=>{
       try{
-        const [a,e]=await Promise.all([api("/api/org/finance/accounts"),api("/api/org/finance/entries")]);
+        const [a,e,iv]=await Promise.all([api("/api/org/finance/accounts"),api("/api/org/finance/entries"),api("/api/org/finance/invoices")]);
         accounts.replaceChildren();account.replaceChildren();
         if(!a.accounts.length){const empty=document.createElement("small");empty.textContent="هنوز حساب صندوق نساخته‌اید.";accounts.append(empty);}
         a.accounts.forEach(item=>{
@@ -475,10 +484,21 @@
           const note=document.createElement("p");note.textContent=item.description||"";note.style.cssText="font-size:11px;margin:0";
           row.append(label,meta,note);entries.append(row);
         });
+        invoices.replaceChildren();
+        if(!iv.invoices.length){const empty=document.createElement("small");empty.textContent="فاکتوری ثبت نشده است.";invoices.append(empty);}
+        iv.invoices.forEach(item=>{const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:9px;padding:9px;display:grid;gap:5px";
+          const label=document.createElement("strong");label.textContent=item.invoice_number+" · "+item.category;label.style.fontSize="11px";
+          const paid=Number(item.paid_minor||0)/100,total=Number(item.total_minor)/100,remaining=Math.max(0,total-paid);
+          const meta=document.createElement("small");meta.textContent="مبلغ: "+total.toFixed(2)+" "+item.currency+" · پرداخت‌شده: "+paid.toFixed(2)+" · باقی: "+remaining.toFixed(2)+" · "+({pending:"پرداخت‌نشده",partial:"پرداخت قسمی",paid:"تکمیل",cancelled:"لغو"}[item.status]||item.status);meta.style.cssText="font-size:10px;color:#71877f";
+          row.append(label,meta);
+          if(remaining>0){const pay=document.createElement("button");pay.type="button";pay.textContent="ثبت دریافت پرداخت";pay.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";pay.addEventListener("click",async()=>{const cash=prompt("مبلغ دریافتی ("+item.currency+") را وارد کنید:",remaining.toFixed(2));if(cash===null)return;const value=Number(cash);if(!Number.isFinite(value)||value<=0){status.textContent="مبلغ پرداخت معتبر نیست.";return;}const cashAccount=a.accounts.find(x=>x.active&&x.currency===item.currency);if(!cashAccount){status.textContent="برای این ارز ابتدا یک حساب صندوق بسازید.";return;}pay.disabled=true;try{await api("/api/org/finance/invoices/"+item.id+"/payments",{method:"POST",body:JSON.stringify({amount:value,accountId:cashAccount.id,method:"cash"})});await refresh();status.textContent="پرداخت ثبت شد.";}catch(err){status.textContent=err.message;}finally{pay.disabled=false;}});row.append(pay);}
+          invoices.append(row);
+        });
         status.textContent="دفتر مالی تازه شد.";
       }catch(err){status.textContent=err.message;}
     };
     accountForm.addEventListener("submit",async event=>{event.preventDefault();addAccount.disabled=true;try{await api("/api/org/finance/accounts",{method:"POST",body:JSON.stringify({name:accountName.value.trim(),currency:accountCurrency.value})});accountForm.reset();await refresh();}catch(e){status.textContent=e.message;}finally{addAccount.disabled=false;}});
+    invoiceForm.addEventListener("submit",async event=>{event.preventDefault();invoiceSave.disabled=true;try{await api("/api/org/finance/invoices",{method:"POST",body:JSON.stringify({category:invoiceCategory.value.trim(),amount:Number(invoiceAmount.value),currency:invoiceCurrency.value,patientNumber:invoicePatient.value.trim()})});invoiceForm.reset();await refresh();status.textContent="فاکتور ایجاد شد.";}catch(e){status.textContent=e.message;}finally{invoiceSave.disabled=false;}});
     account.addEventListener("change",()=>{const selected=account.options[account.selectedIndex];if(selected?.dataset.currency)currency.value=selected.dataset.currency;});
     entryForm.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/finance/entries",{method:"POST",body:JSON.stringify({type:type.value,accountId:account.value,category:category.value.trim(),amount:Number(amount.value),currency:currency.value,reference:reference.value.trim(),description:description.value.trim()})});entryForm.reset();await refresh();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
     await refresh();
