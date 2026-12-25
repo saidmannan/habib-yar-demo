@@ -29,6 +29,7 @@ function cookieHeader(value,maxAge=SESSION_SECONDS){return COOKIE+"="+encodeURIC
 function sameOrigin(req){const origin=req.headers.get("origin");if(!origin)return false;try{return new URL(origin).origin===new URL(req.url).origin;}catch{return false;}}
 async function bodyJson(req){if(!req.headers.get("content-type")?.includes("application/json"))throw new Error("نوع درخواست معتبر نیست.");return await req.json();}
 function validText(v,min,max){return typeof v==="string"&&v.trim().length>=min&&v.trim().length<=max;}
+function validDateOnly(v){if(typeof v!=="string"||!/^\\d{4}-\\d{2}-\\d{2}$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v;}
 async function audit(db,org,actor,action,targetType=null,targetId=null,dept=null,details=null){
  await db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(org,actor,action,targetType,targetId,dept,details?JSON.stringify(details):null,Date.now()).run();
 }
