@@ -435,6 +435,8 @@ test("appointment status changes follow pending-confirmed-completed and cancella
   const end = organization.indexOf('return fail("مسیر نوبت‌دهی پیدا نشد."', start);
   const route = organization.slice(start, end);
   assert.match(route, /b\.status==="confirmed"\?\["pending"\]:b\.status==="completed"\?\["confirmed"\]:\["pending","confirmed"\]/);
-  assert.match(route, /status IN \(" \+ statusSlots \+ "\)/);
+  assert.match(route, /status IN \("\+statusSlots\+"\)/);
   assert.match(route, /\.\.\.allowedFrom/);
+  assert.match(route, /scheduledAt%60000!==0/);
+  assert.match(organization, /catch\(_error\)\{return fail\("در پردازش درخواست سازمانی خطای داخلی رخ داد/);
 });
