@@ -88,3 +88,29 @@ test("inventory quantity changes and movement logs share an atomic D1 batch", ()
   assert.match(organization, /db\.batch\(\[\s*db\.prepare\("UPDATE inventory_items[\s\S]*?INSERT INTO inventory_movements[\s\S]*?WHERE changes\(\)>0/);
   assert.match(organization, /db\.batch\(\[\s*db\.prepare\("UPDATE pharmacy_items[\s\S]*?INSERT INTO pharmacy_movements[\s\S]*?WHERE changes\(\)>0/);
 });
+
+test("organization module APIs enforce department-scoped backend authorization", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const guards = [
+    /const hrAccess=canManage\|\|\(session\.role==="department_manager"&&session\.department_id===session\.organization_id\+":hr"\);\s*if\(!hrAccess\)return fail/,
+    /const ownDepartment=session\.organization_id\+":"+moduleCode;\s*if\(!canManage&&\s*!\(session\.role==="department_manager"&&session\.department_id===ownDepartment\)\)return fail/,
+    /const financeAccess=canManage\|\|\(session\.role==="department_manager"&&session\.department_id===session\.organization_id\+":finance"\);\s*if\(path\.startsWith\("\/api\/org\/finance\/"\)\)\{\s*if\(!financeAccess\)return fail/,
+    /const wardsId=session\.organization_id\+":wards";\s*if\(!canManage&&\s*!\(session\.role==="department_manager"&&session\.department_id===wardsId\)\)return fail/,
+    /const pharmacyId=session\.organization_id\+":pharmacy";\s*if\(!canManage&&\s*!\(session\.role==="department_manager"&&session\.department_id===pharmacyId\)\)return fail/,
+    /const doctorsId=session\.organization_id\+":doctors";\s*if\(!canManage&&\s*!\(session\.role==="department_manager"&&session\.department_id===doctorsId\)\)return fail/,
+    /const logisticsId=session\.organization_id\+":logistics";\s*if\(session\.role==="department_manager"&&session\.department_id!==logisticsId\)return fail/
+  ];
+  for (const guard of guards) assert.match(organization, guard);
+  assert.match(organization, /const managerAllowed=session\.role==="department_manager"&&\[receptionId,doctorsId\]\.includes\(session\.department_id\);\s*if\(!canManage&&!managerAllowed\)return fail/);
+  assert.match(organization, /if\(session\.role!=="department_manager"\|\|!managerAllowed\)return fail/);
+});
+
+test("organization-wide managers are restricted from managing department accounts and clinical data remains separately gated", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const patientApi = readFileSync(new URL("../mahya-patient-api.js", import.meta.url), "utf8");
+  assert.match(organization, /if\(session\.role!=="owner"\)return fail\("فقط مالک سازمان می‌تواند حساب‌های مدیر عمومی را مدیریت کند\."/);
+  assert.match(organization, /const canManage=session\.role==="owner"\|\|session\.role==="general_manager";/);
+  assert.match(patientApi, /if\(session\.role==="general_manager"\) return false;/);
+  assert.match(patientApi, /if\(session\.role!=="department_manager"\) return false;/);
+  assert.match(patientApi, /if\(method\s*===\s*"POST"\s*&&\s*session\.role\s*===\s*"owner"\)\s*return fail\("دسترسی مالک به معلومات بالینی فقط خواندنی است\.",\s*403\);/);
+});
