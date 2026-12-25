@@ -278,9 +278,11 @@ export async function handleOrganizationRequest(request,env){
     const staff=await db.prepare("SELECT id FROM hr_staff_records WHERE id=? AND organization_id=? AND status='active'").bind(b.staffId,session.organization_id).first();
     if(!staff)return fail("کارمند فعال پیدا نشد.",404);
     const id=randomHex(16),createdAt=Date.now();
-    try{await db.prepare("INSERT INTO hr_attendance (id,organization_id,staff_id,work_date,status,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(id,session.organization_id,b.staffId,b.workDate,b.status,validText(b.note,1,250)?b.note.trim():null,session.user_id,createdAt).run();}
+    try{await db.batch([
+     db.prepare("INSERT INTO hr_attendance (id,organization_id,staff_id,work_date,status,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(id,session.organization_id,b.staffId,b.workDate,b.status,validText(b.note,1,250)?b.note.trim():null,session.user_id,createdAt),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'hr_attendance',?,?,?,? WHERE EXISTS (SELECT 1 FROM hr_attendance WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"hr_attendance_recorded",id,session.department_id,JSON.stringify({workDate:b.workDate,status:b.status}),createdAt,id,session.organization_id)
+    ]);}
     catch(e){if(String(e).includes("UNIQUE"))return fail("حاضری این کارمند برای این تاریخ قبلاً ثبت شده است.",409);throw e;}
-    await audit(db,session.organization_id,session.user_id,"hr_attendance_recorded","hr_attendance",id,session.department_id,{workDate:b.workDate,status:b.status});
     return json({ok:true,id},201);
    }
    if(path==="/api/org/hr/leaves"&&method==="GET"){
@@ -295,17 +297,22 @@ export async function handleOrganizationRequest(request,env){
     if(!staff)return fail("کارمند فعال پیدا نشد.",404);
     if(b.reason!==undefined&&!validText(b.reason,1,300))return fail("دلیل رخصتی معتبر نیست.");
     const id=randomHex(16),now=Date.now();
-    await db.prepare("INSERT INTO hr_leave_requests (id,organization_id,staff_id,start_date,end_date,reason,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)").bind(id,session.organization_id,b.staffId,b.startDate,b.endDate,b.reason?b.reason.trim():null,session.user_id,now,now).run();
-    await audit(db,session.organization_id,session.user_id,"hr_leave_requested","hr_leave",id,session.department_id);
+    await db.batch([
+     db.prepare("INSERT INTO hr_leave_requests (id,organization_id,staff_id,start_date,end_date,reason,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)").bind(id,session.organization_id,b.staffId,b.startDate,b.endDate,b.reason?b.reason.trim():null,session.user_id,now,now),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'hr_leave',?,?,?,? WHERE EXISTS (SELECT 1 FROM hr_leave_requests WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"hr_leave_requested",id,session.department_id,null,now,id,session.organization_id)
+    ]);
     return json({ok:true,id},201);
    }
    const leaveMatch=path.match(/^\/api\/org\/hr\/leaves\/([a-f0-9]{32})$/i);
    if(leaveMatch&&method==="PATCH"){
     const b=await bodyJson(request);
     if(!["approved","rejected"].includes(b.status))return fail("وضعیت بررسی رخصتی معتبر نیست.");
-    const result=await db.prepare("UPDATE hr_leave_requests SET status=?,reviewed_by=?,updated_at=? WHERE id=? AND organization_id=? AND status='pending'").bind(b.status,session.user_id,Date.now(),leaveMatch[1],session.organization_id).run();
-    if(!result.meta?.changes)return fail("درخواست رخصتی در انتظار پیدا نشد.",404);
-    await audit(db,session.organization_id,session.user_id,"hr_leave_reviewed","hr_leave",leaveMatch[1],session.department_id,{status:b.status});
+    const reviewedAt=Date.now();
+    const result=await db.batch([
+     db.prepare("UPDATE hr_leave_requests SET status=?,reviewed_by=?,updated_at=? WHERE id=? AND organization_id=? AND status='pending'").bind(b.status,session.user_id,reviewedAt,leaveMatch[1],session.organization_id),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'hr_leave',?,?,?,? WHERE EXISTS (SELECT 1 FROM hr_leave_requests WHERE id=? AND organization_id=? AND status=? AND updated_at=?)").bind(session.organization_id,session.user_id,"hr_leave_reviewed",leaveMatch[1],session.department_id,JSON.stringify({status:b.status}),reviewedAt,leaveMatch[1],session.organization_id,b.status,reviewedAt)
+    ]);
+    if(!result[0]?.meta?.changes)return fail("درخواست رخصتی در انتظار پیدا نشد.",404);
     return json({ok:true});
    }
    return fail("مسیر منابع بشری پیدا نشد.",404);
@@ -329,17 +336,22 @@ export async function handleOrganizationRequest(request,env){
     const payload={fullName:String(b.fullName||"").trim(),jobTitle:String(b.jobTitle||"").trim(),employeeCode:String(b.employeeCode||"").trim(),department:String(b.department||"").trim()};
     if(!validText(payload.fullName,2,120)||!validText(payload.jobTitle,2,100)||payload.employeeCode.length>50||payload.department.length>100)return fail("نام کارمند و عنوان وظیفه را درست وارد کنید.");
     const id=randomHex(16),createdAt=Date.now(),encrypted=await encryptPatientPayload(payload,env,context(id));
-    await db.prepare("INSERT INTO hr_staff_records (id,organization_id,payload_ciphertext,encryption_key_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'active',?,?,?)").bind(id,session.organization_id,encrypted,Number(env.PATIENT_DATA_KEY_VERSION||1),session.user_id,createdAt,createdAt).run();
-    await audit(db,session.organization_id,session.user_id,"hr_staff_created","hr_staff",id,session.department_id);
+    await db.batch([
+     db.prepare("INSERT INTO hr_staff_records (id,organization_id,payload_ciphertext,encryption_key_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'active',?,?,?)").bind(id,session.organization_id,encrypted,Number(env.PATIENT_DATA_KEY_VERSION||1),session.user_id,createdAt,createdAt),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'hr_staff',?,?,?,? WHERE EXISTS (SELECT 1 FROM hr_staff_records WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"hr_staff_created",id,session.department_id,null,createdAt,id,session.organization_id)
+    ]);
     return json({ok:true,id},201);
    }
    const match=path.match(/^\/api\/org\/hr\/staff\/([a-f0-9]{32})$/i);
    if(match&&method==="PATCH"){
     const b=await bodyJson(request);
     if(typeof b.active!=="boolean")return fail("وضعیت کارمند معتبر نیست.");
-    const result=await db.prepare("UPDATE hr_staff_records SET status=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.active?"active":"inactive",Date.now(),match[1],session.organization_id).run();
-    if(!result.meta?.changes)return fail("کارمند پیدا نشد.",404);
-    await audit(db,session.organization_id,session.user_id,"hr_staff_status_changed","hr_staff",match[1],session.department_id,{active:b.active});
+    const changedAt=Date.now();
+    const result=await db.batch([
+     db.prepare("UPDATE hr_staff_records SET status=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.active?"active":"inactive",changedAt,match[1],session.organization_id),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'hr_staff',?,?,?,? WHERE EXISTS (SELECT 1 FROM hr_staff_records WHERE id=? AND organization_id=? AND updated_at=? AND status=?)").bind(session.organization_id,session.user_id,"hr_staff_status_changed",match[1],session.department_id,JSON.stringify({active:b.active}),changedAt,match[1],session.organization_id,changedAt,b.active?"active":"inactive")
+    ]);
+    if(!result[0]?.meta?.changes)return fail("کارمند پیدا نشد.",404);
     return json({ok:true});
    }
    return fail("مسیر منابع بشری پیدا نشد.",404);
@@ -368,8 +380,10 @@ export async function handleOrganizationRequest(request,env){
     const metadataText=JSON.stringify(metadata);
     if(metadataText.length>3000)return fail("معلومات تکمیلی بیش از حد طولانی است.");
     const id=randomHex(16),createdAt=Date.now();
-    await db.prepare("INSERT INTO organization_operation_records (id,organization_id,module_code,title,details,status,metadata_json,created_by,updated_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,moduleCode,b.title.trim(),b.details?b.details.trim():null,status,metadataText,session.user_id,session.user_id,createdAt,createdAt).run();
-    await audit(db,session.organization_id,session.user_id,"operation_record_created","organization_record",id,session.department_id,{moduleCode,status});
+    await db.batch([
+     db.prepare("INSERT INTO organization_operation_records (id,organization_id,module_code,title,details,status,metadata_json,created_by,updated_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,moduleCode,b.title.trim(),b.details?b.details.trim():null,status,metadataText,session.user_id,session.user_id,createdAt,createdAt),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'organization_record',?,?,?,? WHERE EXISTS (SELECT 1 FROM organization_operation_records WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"operation_record_created",id,session.department_id,JSON.stringify({moduleCode,status}),createdAt,id,session.organization_id)
+    ]);
     return json({ok:true,id},201);
    }
    if(!recordId)return fail("شناسه ثبت معتبر نیست.");
@@ -383,9 +397,13 @@ export async function handleOrganizationRequest(request,env){
    }
    if(!sets.length)return fail("تغییری برای ثبت فرستاده نشده است.");
    sets.push("updated_by=?","updated_at=?");values.push(session.user_id,Date.now(),recordId,session.organization_id,moduleCode);
-   const result=await db.prepare("UPDATE organization_operation_records SET "+sets.join(",")+" WHERE id=? AND organization_id=? AND module_code=?").bind(...values).run();
-   if(!result.meta?.changes)return fail("ثبت مورد نظر پیدا نشد.",404);
-   await audit(db,session.organization_id,session.user_id,"operation_record_updated","organization_record",recordId,session.department_id,{moduleCode,changedFields:Object.keys(b)});
+   const changedAt=Date.now();
+   sets[sets.length-1]="updated_at=?";values[values.length-2]=changedAt;
+   const result=await db.batch([
+    db.prepare("UPDATE organization_operation_records SET "+sets.join(",")+" WHERE id=? AND organization_id=? AND module_code=?").bind(...values),
+    db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'organization_record',?,?,?,? WHERE EXISTS (SELECT 1 FROM organization_operation_records WHERE id=? AND organization_id=? AND module_code=? AND updated_at=?)").bind(session.organization_id,session.user_id,"operation_record_updated",recordId,session.department_id,JSON.stringify({moduleCode,changedFields:Object.keys(b)}),changedAt,recordId,session.organization_id,moduleCode,changedAt)
+   ]);
+   if(!result[0]?.meta?.changes)return fail("ثبت مورد نظر پیدا نشد.",404);
    return json({ok:true});
   }
   const financeAccess=canManage||(session.role==="department_manager"&&session.department_id===session.organization_id+":finance");
@@ -496,18 +514,23 @@ export async function handleOrganizationRequest(request,env){
     if(!validText(b.wardName,2,100)||!validText(b.roomNumber,1,30)||!validText(b.bedNumber,1,30))return fail("نام بخش، شماره اتاق و شماره بستر را وارد کنید.");
     if(b.status!==undefined&&!["vacant","maintenance"].includes(b.status))return fail("بستر هنگام ایجاد فقط خالی یا در حالت ترمیم ثبت می‌شود.");
     const id=randomHex(16),now=Date.now();
-    try{await db.prepare("INSERT INTO ward_beds (id,organization_id,ward_name,room_number,bed_number,bed_type,status,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,b.wardName.trim(),b.roomNumber.trim(),b.bedNumber.trim(),validText(b.bedType,1,60)?b.bedType.trim():null,b.status||"vacant",validText(b.notes,1,300)?b.notes.trim():null,session.user_id,now,now).run();}
+    try{await db.batch([
+     db.prepare("INSERT INTO ward_beds (id,organization_id,ward_name,room_number,bed_number,bed_type,status,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,b.wardName.trim(),b.roomNumber.trim(),b.bedNumber.trim(),validText(b.bedType,1,60)?b.bedType.trim():null,b.status||"vacant",validText(b.notes,1,300)?b.notes.trim():null,session.user_id,now,now),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'ward_bed',?,?,?,? WHERE EXISTS (SELECT 1 FROM ward_beds WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"ward_bed_created",id,wardsId,null,now,id,session.organization_id)
+    ]);}
     catch(e){if(String(e).includes("UNIQUE"))return fail("این بستر قبلاً ثبت شده است.",409);throw e;}
-    await audit(db,session.organization_id,session.user_id,"ward_bed_created","ward_bed",id,wardsId);
     return json({ok:true,id},201);
    }
    const bedMatch=path.match(/^\/api\/org\/wards\/beds\/([a-f0-9]{32})$/i);
    if(bedMatch&&method==="PATCH"){
     const b=await bodyJson(request);
     if(!["vacant","occupied","maintenance"].includes(b.status))return fail("وضعیت بستر معتبر نیست.");
-    const result=await db.prepare("UPDATE ward_beds SET status=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.status,Date.now(),bedMatch[1],session.organization_id).run();
-    if(!result.meta?.changes)return fail("بستر پیدا نشد.",404);
-    await audit(db,session.organization_id,session.user_id,"ward_bed_status_changed","ward_bed",bedMatch[1],wardsId,{status:b.status});
+    const changedAt=Date.now();
+    const result=await db.batch([
+     db.prepare("UPDATE ward_beds SET status=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.status,changedAt,bedMatch[1],session.organization_id),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'ward_bed',?,?,?,? WHERE EXISTS (SELECT 1 FROM ward_beds WHERE id=? AND organization_id=? AND updated_at=? AND status=?)").bind(session.organization_id,session.user_id,"ward_bed_status_changed",bedMatch[1],wardsId,JSON.stringify({status:b.status}),changedAt,bedMatch[1],session.organization_id,changedAt,b.status)
+    ]);
+    if(!result[0]?.meta?.changes)return fail("بستر پیدا نشد.",404);
     return json({ok:true});
    }
    return fail("مسیر بسترها پیدا نشد.",404);
@@ -618,17 +641,22 @@ export async function handleOrganizationRequest(request,env){
     if(!validText(b.doctorName,2,120)||!Number.isInteger(weekday)||weekday<0||weekday>6||!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime||"")||!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.endTime||"")||b.endTime<=b.startTime)return fail("نام داکتر، روز و ساعت شروع/ختم را درست وارد کنید.");
     if(b.specialty!==undefined&&!validText(b.specialty,2,100))return fail("تخصص معتبر نیست.");
     const id=randomHex(16),now=Date.now();
-    await db.prepare("INSERT INTO doctor_schedules (id,organization_id,doctor_name,specialty,weekday,start_time,end_time,location,active,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,1,?,?)").bind(id,session.organization_id,b.doctorName.trim(),b.specialty?b.specialty.trim():null,weekday,b.startTime,b.endTime,b.location&&validText(b.location,1,100)?b.location.trim():null,session.user_id,now).run();
-    await audit(db,session.organization_id,session.user_id,"doctor_schedule_created","doctor_schedule",id,doctorsId);
+    await db.batch([
+     db.prepare("INSERT INTO doctor_schedules (id,organization_id,doctor_name,specialty,weekday,start_time,end_time,location,active,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,1,?,?)").bind(id,session.organization_id,b.doctorName.trim(),b.specialty?b.specialty.trim():null,weekday,b.startTime,b.endTime,b.location&&validText(b.location,1,100)?b.location.trim():null,session.user_id,now),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'doctor_schedule',?,?,?,? WHERE EXISTS (SELECT 1 FROM doctor_schedules WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"doctor_schedule_created",id,doctorsId,null,now,id,session.organization_id)
+    ]);
     return json({ok:true,id},201);
    }
    const scheduleMatch=path.match(/^\/api\/org\/doctors\/schedule\/([a-f0-9]{32})$/i);
    if(scheduleMatch&&method==="PATCH"){
     const b=await bodyJson(request);
     if(typeof b.active!=="boolean")return fail("وضعیت برنامه معتبر نیست.");
-    const result=await db.prepare("UPDATE doctor_schedules SET active=? WHERE id=? AND organization_id=?").bind(b.active?1:0,scheduleMatch[1],session.organization_id).run();
-    if(!result.meta?.changes)return fail("برنامه پیدا نشد.",404);
-    await audit(db,session.organization_id,session.user_id,"doctor_schedule_status_changed","doctor_schedule",scheduleMatch[1],doctorsId,{active:b.active});
+    const changedAt=Date.now();
+    const result=await db.batch([
+     db.prepare("UPDATE doctor_schedules SET active=? WHERE id=? AND organization_id=?").bind(b.active?1:0,scheduleMatch[1],session.organization_id),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'doctor_schedule',?,?,?,? WHERE EXISTS (SELECT 1 FROM doctor_schedules WHERE id=? AND organization_id=? AND active=? AND created_at<=?)").bind(session.organization_id,session.user_id,"doctor_schedule_status_changed",scheduleMatch[1],doctorsId,JSON.stringify({active:b.active}),changedAt,scheduleMatch[1],session.organization_id,b.active?1:0,changedAt)
+    ]);
+    if(!result[0]?.meta?.changes)return fail("برنامه پیدا نشد.",404);
     return json({ok:true});
    }
    return fail("مسیر برنامه داکتران پیدا نشد.",404);
