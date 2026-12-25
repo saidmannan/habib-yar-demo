@@ -245,6 +245,62 @@
     await refresh();
   }
 
+
+  async function openPharmacyWorkspace(){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent="دواخانه — مدیریت موجودی و تاریخ انقضا";
+    const intro=document.createElement("p");intro.textContent="ثبت اقلام، سری ساخت، تاریخ انقضا و گردش موجودی. ثبت خروج در این نسخه فقط از موجودی کم می‌کند و به معنی نسخه‌پیچی یا تحویل تأییدشده به مریض نیست.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
+    const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const field=(placeholder,type="text",required=true)=>{const x=document.createElement("input");x.placeholder=placeholder;x.type=type;x.required=required;x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
+    const name=field("نام دوا"),formType=field("شکل دوا (قرص، شربت...)","text",false),unit=field("واحد (عدد، بوتل...)"),batch=field("شماره سری ساخت","text",false),expiry=field("تاریخ انقضا","date",false),quantity=field("موجودی ابتدایی","number"),minimum=field("حداقل موجودی","number");
+    quantity.min="0";quantity.step="0.01";quantity.value="0";minimum.min="0";minimum.step="0.01";minimum.value="0";
+    const save=document.createElement("button");save.type="submit";save.textContent="ثبت قلم دوا";save.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:9px;background:#18785f;color:white;font:inherit";
+    form.append(name,formType,unit,batch,expiry,quantity,minimum,save);
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";
+    detail.append(title,intro,status,form,list);
+    const refresh=async()=>{try{const data=await api("/api/org/pharmacy/items");list.replaceChildren();
+      if(!data.items.length){const empty=document.createElement("small");empty.textContent="هنوز قلم دوایی ثبت نشده است.";list.append(empty);}
+      data.items.forEach(item=>{const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:9px;padding:10px;display:grid;gap:6px";
+        const heading=document.createElement("strong");heading.textContent=item.name+(item.form?" · "+item.form:"");heading.style.fontSize="12px";
+        const meta=document.createElement("small");meta.textContent="موجودی: "+item.quantity+" "+item.unit+" · حداقل: "+item.min_quantity+" · سری ساخت: "+(item.batch_number||"—")+" · انقضا: "+(item.expiry_date||"—");meta.style.cssText="font-size:10px;color:#71877f";
+        if(item.expiry_date&&item.expiry_date<new Date().toISOString().slice(0,10))meta.textContent+=" · منقضی شده";
+        const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+        for(const [type,label] of [["in","ورود دوا"],["out","خروج دوا"]]){const button=document.createElement("button");button.type="button";button.textContent=label;button.style.cssText="border:0;border-radius:7px;padding:7px 9px;background:#526b63;color:white;font:inherit;font-size:10px";
+          button.addEventListener("click",async()=>{const raw=prompt("مقدار "+label+" را وارد کنید:");if(raw===null)return;const value=Number(raw);if(!Number.isFinite(value)||value<=0){status.textContent="مقدار باید بیشتر از صفر باشد.";return;}button.disabled=true;try{await api("/api/org/pharmacy/items/"+item.id+"/movements",{method:"POST",body:JSON.stringify({type,quantity:value})});await refresh();}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});
+          actions.append(button);
+        }
+        row.append(heading,meta,actions);list.append(row);
+      });
+    }catch(e){status.textContent=e.message;}};
+    form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/pharmacy/items",{method:"POST",body:JSON.stringify({name:name.value.trim(),form:formType.value.trim(),unit:unit.value.trim(),batchNumber:batch.value.trim(),expiryDate:expiry.value,quantity:Number(quantity.value),minQuantity:Number(minimum.value)})});form.reset();quantity.value="0";minimum.value="0";await refresh();status.textContent="قلم دوا ثبت شد.";}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+    await refresh();
+  }
+
+  async function openDoctorSchedule(){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent="داکتران — برنامه حضور و ساعات ویزیت";
+    const intro=document.createElement("p");intro.textContent="برنامهٔ هفتگی داکتران را ثبت و مدیریت کنید. این بخش هنوز نوبت‌دهی مریضان و تأیید ملاقات را انجام نمی‌دهد.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
+    const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const field=(placeholder,type="text")=>{const x=document.createElement("input");x.placeholder=placeholder;x.type=type;x.required=true;x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
+    const doctor=field("نام داکتر"),specialty=field("تخصص"),start=field("ساعت شروع","time"),end=field("ساعت ختم","time"),location=field("اتاق/محل ویزیت");
+    const weekday=document.createElement("select");["یکشنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنجشنبه","جمعه","شنبه"].forEach((v,i)=>{const o=document.createElement("option");o.value=String(i);o.textContent=v;weekday.append(o);});weekday.style.cssText="padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";
+    const save=document.createElement("button");save.type="submit";save.textContent="ثبت برنامه";save.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:9px;background:#18785f;color:white;font:inherit";
+    form.append(doctor,specialty,weekday,start,end,location,save);
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:7px";detail.append(title,intro,status,form,list);
+    const refresh=async()=>{try{const data=await api("/api/org/doctors/schedule");list.replaceChildren();
+      if(!data.schedules.length){const empty=document.createElement("small");empty.textContent="برنامه‌ای ثبت نشده است.";list.append(empty);}
+      data.schedules.forEach(s=>{const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid #e2ece7;border-radius:8px;padding:9px";
+        const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("small");name.textContent=s.doctor_name+" · "+(s.specialty||"بدون تخصص");name.style.fontSize="11px";meta.textContent=["یکشنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنجشنبه","جمعه","شنبه"][s.weekday]+" · "+s.start_time+" تا "+s.end_time+" · "+(s.location||"محل نامشخص")+" · "+(s.active?"فعال":"غیرفعال");meta.style.cssText="display:block;font-size:10px;color:#71877f;margin-top:3px";info.append(name,meta);
+        const toggle=document.createElement("button");toggle.type="button";toggle.textContent=s.active?"غیرفعال":"فعال";toggle.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";toggle.addEventListener("click",async()=>{toggle.disabled=true;try{await api("/api/org/doctors/schedule/"+s.id,{method:"PATCH",body:JSON.stringify({active:!s.active})});await refresh();}catch(e){status.textContent=e.message;}finally{toggle.disabled=false;}});row.append(info,toggle);list.append(row);
+      });
+    }catch(e){status.textContent=e.message;}};
+    form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/doctors/schedule",{method:"POST",body:JSON.stringify({doctorName:doctor.value.trim(),specialty:specialty.value.trim(),weekday:Number(weekday.value),startTime:start.value,endTime:end.value,location:location.value.trim()})});form.reset();await refresh();status.textContent="برنامه ثبت شد.";}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+    const patients=document.createElement("button");patients.type="button";patients.textContent="رفتن به گردش کار مریضان و درخواست‌ها";patients.style.cssText="border:0;border-radius:8px;padding:9px;background:#eaf3ef;color:#24594e;font:inherit;font-size:11px";patients.addEventListener("click",()=>openPatientWorkspace("doctors"));detail.append(patients);
+    await refresh();
+  }
+
   async function openOperationsWorkspace(moduleCode,moduleTitle){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent=moduleTitle+" — ثبت و پیگیری";
@@ -477,6 +533,8 @@
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
     if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
+    if(code==="pharmacy"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("دواخانه"))){openPharmacyWorkspace();return;}
+    if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){openDoctorSchedule();return;}
     if(code==="hr"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("منابع بشری"))){openHrWorkspace();return;}
     if(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مدیریت عمومی")){openReportsWorkspace();return;}
     const operationMap=[["information","معلومات"],["wards","بسترها"],["equipment","تجهیزات"],["general_services","خدمات عمومی"],["public_relations","روابط عمومی"]];
