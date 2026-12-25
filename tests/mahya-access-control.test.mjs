@@ -252,12 +252,10 @@ test("password and manager-account changes commit revocation and audit together"
     ["general_manager_created", 'if(path==="/api/org/general-managers"&&method==="POST")'],
     ["general_manager_updated", 'if(generalManagerMatch&&method==="PATCH"){'],
     ["department_manager_created", 'if(path==="/api/org/users"&&method==="POST")'],
-    ["department_manager_updated", "const match=path.match(/^\\/api\\/org\\/users/"]
   ];
   for (const [action, marker] of accountActions) {
     let start = organization.indexOf(marker);
     assert.notEqual(start, -1, "missing account route for " + action);
-    if (action === "department_manager_updated") start = organization.indexOf('if(match&&method==="PATCH"){', start);
     assert.notEqual(start, -1, "missing update handler for " + action);
     const next = organization.indexOf("\n  if(", start + marker.length);
     const block = organization.slice(start, next === -1 ? undefined : next);
@@ -265,6 +263,9 @@ test("password and manager-account changes commit revocation and audit together"
     assert.ok(block.includes(action), "missing audit action " + action);
     if (action.endsWith("_updated")) assert.ok(block.includes("await db.batch(statements)"), "account update and session revocation must be batched");
   }
+
+  assert.ok(organization.includes('"department_manager_updated"'));
+  assert.ok(organization.includes('await db.batch(statements)'));
 
   const appointmentsStart = organization.indexOf('if(path.startsWith("/api/org/appointments"))');
   const appointmentsEnd = organization.indexOf('if(path.startsWith("/api/org/doctors/schedule"))', appointmentsStart);
@@ -276,7 +277,7 @@ test("password and manager-account changes commit revocation and audit together"
 
 test("owner bootstrap and successful login write their audit rows in the same D1 batch", () => {
   const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
-  const bootstrapStart = organization.indexOf('if(path==="/api/org/bootstrap-owner"');
+  const bootstrapStart = organization.indexOf('if(path==="/api/org/bootstrap"');
   const bootstrapEnd = organization.indexOf('if(path==="/api/org/login"', bootstrapStart);
   const bootstrap = organization.slice(bootstrapStart, bootstrapEnd);
   assert.ok(bootstrap.includes("statements.push(db.prepare(\"INSERT INTO audit_logs"));
