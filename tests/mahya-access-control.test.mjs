@@ -175,5 +175,21 @@ test("financial, stock, and appointment mutations commit their audit records ato
   const appointmentEnd = organization.indexOf('if(path.startsWith("/api/org/wards/")', appointmentStart);
   const appointments = organization.slice(appointmentStart, appointmentEnd);
   assert.match(appointments, /db\.batch\(\[[\s\S]*?INSERT INTO doctor_appointments[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM doctor_appointments/);
-  assert.doesNotMatch(appointments, /await audit\(db,session\.organization_id,session\.user_id,"appointment_created"/);
+  assert.doesNotMatch(appointments, /await audit\\(db,session\\.organization_id,session\\.user_id,"appointment_created"/);
+
+  const financeStart = organization.indexOf('if(path.startsWith("/api/org/finance/"))');
+  const financeEnd = organization.indexOf('if(path.startsWith("/api/org/pharmacy/"))', financeStart);
+  const finance = organization.slice(financeStart, financeEnd);
+  for (const route of ['finance_account_created','finance_income_recorded','finance_expense_recorded','finance_invoice_created']) {
+    assert.ok(finance.includes(route), 'missing atomic audit action: ' + route);
+  }
+  assert.match(finance, /INSERT INTO finance_accounts[\\s\\S]*?INSERT INTO audit_logs[\\s\\S]*?WHERE EXISTS \\(SELECT 1 FROM finance_accounts/);
+  assert.match(finance, /INSERT INTO finance_entries[\\s\\S]*?INSERT INTO audit_logs[\\s\\S]*?WHERE EXISTS \\(SELECT 1 FROM finance_entries/);
+  assert.match(finance, /INSERT INTO finance_invoices[\\s\\S]*?INSERT INTO audit_logs[\\s\\S]*?WHERE EXISTS \\(SELECT 1 FROM finance_invoices/);
+
+  assert.match(pharmacy, /INSERT INTO pharmacy_items[\\s\\S]*?INSERT INTO audit_logs[\\s\\S]*?WHERE EXISTS \\(SELECT 1 FROM pharmacy_items/);
+  const inventoryCreateStart = organization.indexOf('if(path==="/api/org/inventory"&&(method==="GET"||method==="POST"))');
+  const inventoryCreateEnd = organization.indexOf('if(path==="/api/org/inventory/movements"&&method==="POST")', inventoryCreateStart);
+  const inventoryCreate = organization.slice(inventoryCreateStart, inventoryCreateEnd);
+  assert.match(inventoryCreate, /INSERT INTO inventory_items[\\s\\S]*?INSERT INTO audit_logs[\\s\\S]*?WHERE EXISTS \\(SELECT 1 FROM inventory_items/);
 });
