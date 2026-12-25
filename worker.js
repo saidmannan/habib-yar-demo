@@ -357,6 +357,7 @@ export default {
         demo: true,
         licenseRequired: env.ENFORCE_LICENSE === "true",
         bootstrapConfigured: Boolean(env.ORG_BOOTSTRAP_SECRET),
+        patientDataEncryptionConfigured: Boolean(env.PATIENT_DATA_ENCRYPTION_KEY),
         organizationDatabaseConfigured: Boolean(env.ORG_DB),
         organizationDatabaseReady
       });
