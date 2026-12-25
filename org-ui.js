@@ -200,20 +200,31 @@
     const status=document.createElement("p");status.style.cssText="font-size:11px;color:#71877f";
     const grid=document.createElement("div");grid.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px";
     const finance=document.createElement("div");finance.style.cssText="display:grid;gap:6px;margin-top:12px;padding:10px;border:1px solid #dce8e4;border-radius:10px";
-    detail.append(title,intro,status,grid,finance);
+    const security=document.createElement("div");security.style.cssText="display:grid;gap:5px;margin-top:12px;padding:10px;border:1px solid #dce8e4;border-radius:10px";
+    const auditTitle=document.createElement("strong");auditTitle.textContent="آخرین رویدادهای ثبت‌شده";
+    const auditList=document.createElement("div");auditList.style.cssText="display:grid;gap:6px";
+    const auditRefresh=document.createElement("button");auditRefresh.type="button";auditRefresh.textContent="تازه‌سازی گزارش رویدادها";auditRefresh.style.cssText="border:0;border-radius:8px;padding:8px;background:#eaf3ef;color:#24594e;font:inherit;font-size:10px";
+    detail.append(title,intro,status,grid,finance,security,auditTitle,auditRefresh,auditList);
     try{
       const data=await api("/api/org/reports/overview");grid.replaceChildren();
       const labels=[["departments","بخش‌های فعال"],["activeUsers","حساب‌های فعال"],["departmentManagers","مدیران بخش"],["patients","پرونده‌های مریضان"],["openEncounters","مراجعه‌های باز"],["pendingTasks","درخواست‌های در جریان"],["financeEntries","ثبت‌های مالی"],["activeStaff","کارمندان فعال"],["openOperations","کارهای عملیاتی باز"],["lowStockItems","اقلام گدام با موجودی کم"],["pendingAppointments","نوبت‌های در انتظار"],["totalBeds","مجموع بسترها"],["occupiedBeds","بسترهای اشغال"],["pharmacyLowStock","ادویه با موجودی کم"],["expiredMedicines","ادویه منقضی"],["activeDoctorSchedules","برنامه‌های فعال داکتران"]];
       labels.forEach(([key,label])=>{const card=document.createElement("div");card.style.cssText="padding:10px;border:1px solid #e2ece7;border-radius:9px;background:#fbfdfc";
         const caption=document.createElement("small");caption.textContent=label;caption.style.cssText="display:block;font-size:10px;color:#71877f";
-        const value=document.createElement("strong");value.textContent=data.summary[key]===null?"ثبت نشده":String(data.summary[key]);value.style.cssText="display:block;font-size:19px;margin-top:5px;color:#126f64";
-        card.append(caption,value);grid.append(card);
+        const value=document.createElement("strong");value.textContent=data.summary[key]===null?"ثبت نشده":String(data.summary[key]);value.style.cssText="display:block;font-size:19px;margin-top:5px;color:#126f64";card.append(caption,value);grid.append(card);
       });
       finance.replaceChildren();const heading=document.createElement("strong");heading.textContent="خلاصه مالی به تفکیک ارز";finance.append(heading);
       if(!data.finance.length){const empty=document.createElement("small");empty.textContent="هنوز ثبت مالی وجود ندارد یا دفتر مالی راه‌اندازی نشده است.";finance.append(empty);}
       data.finance.forEach(row=>{const line=document.createElement("p");line.style.cssText="margin:0;font-size:11px";line.textContent=(row.currency==="AFN"?"افغانی":"دالر")+" — عواید: "+(Number(row.income_minor||0)/100).toFixed(2)+" · مصارف: "+(Number(row.expense_minor||0)/100).toFixed(2);finance.append(line);});
-      status.textContent="مواردی که «ثبت نشده» نشان داده می‌شوند هنوز در پایگاه داده ایجاد نشده‌اند.";
     }catch(e){status.textContent=e.message;}
+    try{const state=await api("/api/org/security/health");const heading=document.createElement("strong");heading.textContent="وضعیت امنیت رمزگذاری پرونده‌ها";const line=document.createElement("small");line.textContent=(state.encryptionConfigured?"کلید رمزگذاری تنظیم است":"کلید رمزگذاری تنظیم نیست")+" · نسخه کلید: "+(state.keyVersion??"—")+" · API پرونده: "+(state.patientApiEnabled?"فعال":"غیرفعال");security.append(heading,line);}catch(e){security.textContent="وضعیت امنیت قابل دریافت نیست: "+e.message;}
+    const loadAudit=async()=>{auditList.replaceChildren();try{const data=await api("/api/org/audit-logs?limit=100");
+      if(!data.events.length){const empty=document.createElement("small");empty.textContent="رویدادی ثبت نشده است.";auditList.append(empty);}
+      data.events.forEach(event=>{const row=document.createElement("div");row.style.cssText="border-bottom:1px solid #edf2f0;padding:7px 0;display:grid;gap:3px";
+        const name=document.createElement("strong");name.textContent=(event.actor_name||"سیستم")+" · "+event.action;name.style.fontSize="10px";
+        const meta=document.createElement("small");meta.textContent=(event.department_name||"مدیریت سازمان")+" · "+new Date(event.created_at).toLocaleString()+" · "+(event.target_type||"رویداد")+(event.target_id?" #"+event.target_id.slice(0,8):"");meta.style.cssText="font-size:9px;color:#71877f";row.append(name,meta);auditList.append(row);
+      });
+    }catch(e){const error=document.createElement("small");error.textContent=e.message;auditList.append(error);}};
+    auditRefresh.addEventListener("click",loadAudit);await loadAudit();
   }
 
   async function openHrWorkspace(){
