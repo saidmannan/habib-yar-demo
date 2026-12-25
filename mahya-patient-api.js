@@ -75,15 +75,15 @@ async function readClinicalRecord(row, env, session) {
   );
 }
 
-async function appendTimeline(db, session, env, randomHex, patientId, encounterId, eventType, departmentId, payload = null) {
+async function timelineStatement(db, session, env, randomHex, patientId, encounterId, eventType, departmentId, payload, guardSql, guardBindings) {
   const eventId = randomHex(16), createdAt = now();
   const encryptedPayload = payload
     ? await encryptPatientPayload(payload, env, encryptionContext(session, eventId, "timeline:" + eventType))
     : null;
-  await db.prepare(
-    "INSERT INTO patient_timeline_events (id,organization_id,patient_id,encounter_id,event_type,department_id,actor_user_id,encrypted_payload,encryption_key_version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
+  return db.prepare(
+    "INSERT INTO patient_timeline_events (id,organization_id,patient_id,encounter_id,event_type,department_id,actor_user_id,encrypted_payload,encryption_key_version,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (" + guardSql + ")"
   ).bind(eventId, session.organization_id, patientId, encounterId, eventType, departmentId, session.user_id,
-    encryptedPayload, encryptedPayload ? Number(env.PATIENT_DATA_KEY_VERSION || 1) : null, createdAt).run();
+    encryptedPayload, encryptedPayload ? Number(env.PATIENT_DATA_KEY_VERSION || 1) : null, createdAt, ...guardBindings);
 }
 
 export async function handlePatientApi(request, env, session, helpers) {
@@ -114,14 +114,16 @@ export async function handlePatientApi(request, env, session, helpers) {
     if (session.role !== "owner") return fail("فقط مالک سازمان می‌تواند دسترسی استثنایی را لغو کند.", 403);
     const [, patientId, grantId] = revokeMatch;
     const revokedAt = now();
+    const timeline = await timelineStatement(db, session, env, randomHex, patientId, null, "access_revoked", null, { grantId },
+      "SELECT 1 FROM patient_access_grants WHERE id=? AND patient_id=? AND organization_id=? AND revoked_at=?", [grantId, patientId, session.organization_id, revokedAt]);
     const result = await db.batch([
       db.prepare("UPDATE patient_access_grants SET revoked_at=? WHERE id=? AND patient_id=? AND organization_id=? AND revoked_at IS NULL")
         .bind(revokedAt, grantId, patientId, session.organization_id),
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,details_json,created_at) SELECT ?,?,?,'patient',?,?,? WHERE EXISTS (SELECT 1 FROM patient_access_grants WHERE id=? AND patient_id=? AND organization_id=? AND revoked_at=?)")
-        .bind(session.organization_id, session.user_id, "patient_access_revoked", patientId, JSON.stringify({ grantId }), revokedAt, grantId, patientId, session.organization_id, revokedAt)
+        .bind(session.organization_id, session.user_id, "patient_access_revoked", patientId, JSON.stringify({ grantId }), revokedAt, grantId, patientId, session.organization_id, revokedAt),
+      timeline
     ]);
     if (!result[0]?.meta?.changes) return fail("دسترسی فعال پیدا نشد.", 404);
-    await appendTimeline(db, session, env, randomHex, patientId, null, "access_revoked", null, { grantId });
     return json({ ok: true });
   }
 
@@ -145,14 +147,16 @@ export async function handlePatientApi(request, env, session, helpers) {
       .bind(body.userId, session.organization_id).first();
     if (!target || !target.active) return fail("حساب کاربری فعال در این سازمان پیدا نشد.", 404);
     const grantId = randomHex(16), createdAt = now(), expiresAt = createdAt + minutes * 60000;
+    const timeline = await timelineStatement(db, session, env, randomHex, patientId, null, "access_granted", null,
+      { targetUserId: body.userId, durationMinutes: minutes, reasonCode: body.reason },
+      "SELECT 1 FROM patient_access_grants WHERE id=? AND organization_id=?", [grantId, session.organization_id]);
     await db.batch([
       db.prepare("INSERT INTO patient_access_grants (id,organization_id,patient_id,user_id,granted_by,reason,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?)")
         .bind(grantId, session.organization_id, patientId, body.userId, session.user_id, body.reason, expiresAt, createdAt),
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,details_json,created_at) SELECT ?,?,?,'patient',?,?,? WHERE EXISTS (SELECT 1 FROM patient_access_grants WHERE id=? AND organization_id=?)")
-        .bind(session.organization_id, session.user_id, "patient_access_granted", patientId, JSON.stringify({ targetUserId: body.userId, durationMinutes: minutes, reasonCode: body.reason }), createdAt, grantId, session.organization_id)
+        .bind(session.organization_id, session.user_id, "patient_access_granted", patientId, JSON.stringify({ targetUserId: body.userId, durationMinutes: minutes, reasonCode: body.reason }), createdAt, grantId, session.organization_id),
+      timeline
     ]);
-    await appendTimeline(db, session, env, randomHex, patientId, null, "access_granted", null,
-      { targetUserId: body.userId, durationMinutes: minutes, reasonCode: body.reason });
     return json({ ok: true, grantId, expiresAt }, 201);
   }
 
@@ -178,13 +182,15 @@ export async function handlePatientApi(request, env, session, helpers) {
     const id = randomHex(16), createdAt = now();
     const encrypted = await encryptPatientPayload(identity, env, encryptionContext(session, id, "patient_identity"));
     const patientNumber = "P-" + new Date(createdAt).toISOString().slice(0, 10).replaceAll("-", "") + "-" + randomHex(3).toUpperCase();
+    const timeline = await timelineStatement(db, session, env, randomHex, id, null, "patient_registered", session.department_id, null,
+      "SELECT 1 FROM patients WHERE id=? AND organization_id=?", [id, session.organization_id]);
     await db.batch([
       db.prepare("INSERT INTO patients (id,organization_id,patient_number,identity_ciphertext,encryption_key_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'active',?,?,?)")
         .bind(id, session.organization_id, patientNumber, encrypted, Number(env.PATIENT_DATA_KEY_VERSION || 1), session.user_id, createdAt, createdAt),
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'patient',?,?,?,? WHERE EXISTS (SELECT 1 FROM patients WHERE id=? AND organization_id=?)")
-        .bind(session.organization_id, session.user_id, "patient_registered", id, session.department_id, JSON.stringify({ patientNumber }), createdAt, id, session.organization_id)
+        .bind(session.organization_id, session.user_id, "patient_registered", id, session.department_id, JSON.stringify({ patientNumber }), createdAt, id, session.organization_id),
+      timeline
     ]);
-    await appendTimeline(db, session, env, randomHex, id, null, "patient_registered", session.department_id);
     return json({ ok: true, id, patientNumber }, 201);
   }
 
@@ -266,13 +272,15 @@ export async function handlePatientApi(request, env, session, helpers) {
     const encryptedComplaint = complaint
       ? await encryptPatientPayload({ text: complaint }, env, encryptionContext(session, id, "encounter_chief_complaint"))
       : null;
+    const timeline = await timelineStatement(db, session, env, randomHex, patientId, id, "encounter_created", targetDepartmentId, { type },
+      "SELECT 1 FROM patient_encounters WHERE id=? AND organization_id=?", [id, session.organization_id]);
     await db.batch([
       db.prepare("INSERT INTO patient_encounters (id,organization_id,patient_id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,created_by,assigned_department_id,attending_user_id) VALUES (?,?,?,?,?,'open',?,?,?,?,?,?)")
         .bind(id, session.organization_id, patientId, encounterNumber, type, encryptedComplaint, Number(env.PATIENT_DATA_KEY_VERSION || 1), createdAt, session.user_id, targetDepartmentId, targetDepartmentId === session.department_id && code === "doctors" ? session.user_id : null),
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'encounter',?,?,?,? WHERE EXISTS (SELECT 1 FROM patient_encounters WHERE id=? AND organization_id=?)")
-        .bind(session.organization_id, session.user_id, "patient_encounter_created", id, targetDepartmentId, JSON.stringify({ patientId, type }), createdAt, id, session.organization_id)
+        .bind(session.organization_id, session.user_id, "patient_encounter_created", id, targetDepartmentId, JSON.stringify({ patientId, type }), createdAt, id, session.organization_id),
+      timeline
     ]);
-    await appendTimeline(db, session, env, randomHex, patientId, id, "encounter_created", targetDepartmentId, { type });
     return json({ ok: true, id, encounterNumber }, 201);
   }
 
@@ -293,15 +301,17 @@ export async function handlePatientApi(request, env, session, helpers) {
     const priority = ["low", "normal", "high", "urgent"].includes(body.priority) ? body.priority : "normal";
     const encrypted = await encryptPatientPayload({ description: body.description.trim() }, env,
       encryptionContext(session, taskId, "workflow_task:" + taskType));
+    const timeline = await timelineStatement(db, session, env, randomHex, encounter.patient_id, encounterId, "workflow_task_created",
+      session.department_id, { taskId, taskType, targetDepartmentCode: body.targetDepartmentCode, priority },
+      "SELECT 1 FROM workflow_tasks WHERE id=? AND organization_id=?", [taskId, session.organization_id]);
     await db.batch([
       db.prepare("INSERT INTO workflow_tasks (id,organization_id,encounter_id,task_type,source_department_id,target_department_id,requested_by,status,priority,encrypted_payload,encryption_key_version,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'pending',?,?,?,?,?)")
         .bind(taskId, session.organization_id, encounterId, taskType, session.department_id, target.id, session.user_id,
           priority, encrypted, Number(env.PATIENT_DATA_KEY_VERSION || 1), createdAt, createdAt),
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'workflow_task',?,?,?,? WHERE EXISTS (SELECT 1 FROM workflow_tasks WHERE id=? AND organization_id=?)")
-        .bind(session.organization_id, session.user_id, "workflow_task_created", taskId, target.id, JSON.stringify({ encounterId, taskType, priority }), createdAt, taskId, session.organization_id)
+        .bind(session.organization_id, session.user_id, "workflow_task_created", taskId, target.id, JSON.stringify({ encounterId, taskType, priority }), createdAt, taskId, session.organization_id),
+      timeline
     ]);
-    await appendTimeline(db, session, env, randomHex, encounter.patient_id, encounterId, "workflow_task_created",
-      session.department_id, { taskId, taskType, targetDepartmentCode: body.targetDepartmentCode, priority });
     return json({ ok: true, taskId }, 201);
   }
 
@@ -390,13 +400,15 @@ export async function handlePatientApi(request, env, session, helpers) {
     if (!body.payload || typeof body.payload !== "object" || Array.isArray(body.payload)) return fail("محتوای یادداشت معتبر نیست.");
     const recordId = randomHex(16), createdAt = now();
     const encrypted = await encryptPatientPayload(body.payload, env, encryptionContext(session, recordId, "clinical_record:" + body.type));
+    const timeline = await timelineStatement(db, session, env, randomHex, encounter.patient_id, encounterId, "clinical_record_created", session.department_id, { recordType: body.type },
+      "SELECT 1 FROM clinical_records WHERE id=? AND organization_id=?", [recordId, session.organization_id]);
     await db.batch([
       db.prepare("INSERT INTO clinical_records (id,organization_id,encounter_id,department_id,record_type,payload_ciphertext,encryption_key_version,author_user_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?, 'draft',?,?)")
         .bind(recordId, session.organization_id, encounterId, session.department_id, body.type, encrypted, Number(env.PATIENT_DATA_KEY_VERSION || 1), session.user_id, createdAt, createdAt),
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'clinical_record',?,?,?,? WHERE EXISTS (SELECT 1 FROM clinical_records WHERE id=? AND organization_id=?)")
-        .bind(session.organization_id, session.user_id, "clinical_record_created", recordId, session.department_id, JSON.stringify({ encounterId, type: body.type }), createdAt, recordId, session.organization_id)
+        .bind(session.organization_id, session.user_id, "clinical_record_created", recordId, session.department_id, JSON.stringify({ encounterId, type: body.type }), createdAt, recordId, session.organization_id),
+      timeline
     ]);
-    await appendTimeline(db, session, env, randomHex, encounter.patient_id, encounterId, "clinical_record_created", session.department_id, { recordType: body.type });
     return json({ ok: true, id: recordId }, 201);
   }
 
