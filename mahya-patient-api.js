@@ -231,8 +231,8 @@ export async function handlePatientApi(request, env, session, helpers) {
     }
     const id = randomHex(16), createdAt = now();
     const encrypted = await encryptPatientPayload(identity, env, encryptionContext(session, id, "patient_identity"));
-    const searchIndexStatements=await patientSearchStatements(db,env,session,id,identity,patientNumber);
     const patientNumber = "P-" + new Date(createdAt).toISOString().slice(0, 10).replaceAll("-", "") + "-" + randomHex(3).toUpperCase();
+    const searchIndexStatements=await patientSearchStatements(db,env,session,id,identity,patientNumber);
     const timeline = await timelineStatement(db, session, env, randomHex, id, null, "patient_registered", session.department_id, null,
       "SELECT 1 FROM patients WHERE id=? AND organization_id=?", [id, session.organization_id]);
     await db.batch([
