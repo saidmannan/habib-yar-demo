@@ -351,7 +351,7 @@ test("patient timeline events are inserted atomically with their source mutation
     prepare(sql) {
       return {
         sql,
-        bind(...values) { return { sql, values }; },
+        bind(...values) { return { sql, values, first: async () => ({ code: "reception" }) }; },
         async first() { return { code: "reception" }; }
       };
     },
