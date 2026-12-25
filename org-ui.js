@@ -690,16 +690,16 @@
   }
 
   function enterModuleView(){
-    const grid=orgView.querySelector(".org-grid");
-    if(grid)grid.hidden=true;
-    const heading=orgView.querySelector(".org-heading");
-    if(heading)heading.hidden=true;
-    const notice=orgView.querySelector(".org-notice");
-    if(notice)notice.hidden=true;
-    const admin=$("org-user-admin");
-    if(admin)admin.hidden=true;
+    const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=true;
+    const heading=orgView.querySelector(".org-heading");if(heading)heading.hidden=true;
+    const notice=orgView.querySelector(".org-notice");if(notice)notice.hidden=true;
+    const admin=$("org-user-admin");if(admin)admin.hidden=true;
     const detail=$("module-detail");
-    if(detail)detail.hidden=false;
+    if(detail){
+      detail.hidden=false;
+      detail.style.cssText="position:fixed!important;inset:0!important;z-index:10000!important;width:100vw!important;height:100dvh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:calc(16px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom))!important;box-sizing:border-box!important;overflow-x:hidden!important;overflow-y:auto!important;background:#fff!important;border:0!important;border-radius:0!important;box-shadow:none!important;transform:none!important";
+      detail.setAttribute("role","main");detail.setAttribute("aria-label","صفحه مستقل بخش انتخاب‌شده");
+    }
   }
   function addModuleBackButton(){
     const detail=$("module-detail");if(!detail)return;
@@ -708,16 +708,14 @@
     back.type="button";back.className="org-module-back";
     back.textContent="← بازگشت به صفحه اصلی بخش سازمانی";
     back.style.cssText="display:block;width:100%;margin:0 0 14px;padding:11px 14px;border:1px solid #cfe0d8;border-radius:10px;background:#f3f8f5;color:#176b58;font:inherit;font-size:12px;font-weight:700;text-align:right;cursor:pointer";
-    back.addEventListener("click",returnToOrganizationHome);
-    detail.prepend(back);
+    back.addEventListener("click",returnToOrganizationHome);detail.prepend(back);
   }
   function returnToOrganizationHome(){
     const detail=$("module-detail");
     if(chatCard&&chatCardHomeParent){
-      chatCardHomeParent.insertBefore(chatCard,chatCardHomeNext&&chatCardHomeNext.parentNode===chatCardHomeParent?chatCardHomeNext:null);
-      hideChatCard();
+      chatCardHomeParent.insertBefore(chatCard,chatCardHomeNext&&chatCardHomeNext.parentNode===chatCardHomeParent?chatCardHomeNext:null);hideChatCard();
     }
-    if(detail){detail.replaceChildren();detail.hidden=true;}
+    if(detail){detail.replaceChildren();detail.hidden=true;detail.removeAttribute("style");detail.removeAttribute("role");detail.removeAttribute("aria-label");}
     const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=false;
     const heading=orgView.querySelector(".org-heading");if(heading)heading.hidden=false;
     const notice=orgView.querySelector(".org-notice");if(notice)notice.hidden=false;
