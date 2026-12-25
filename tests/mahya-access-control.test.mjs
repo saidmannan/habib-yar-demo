@@ -319,3 +319,71 @@ test("patient, encounter, clinical, and workflow mutations commit audit records 
       "mutation audit must not be written after the transaction: " + action);
   }
 });
+
+
+test("patient timeline events are inserted atomically with their source mutations", async () => {
+  const patientApi = readFileSync(new URL("../mahya-patient-api.js", import.meta.url), "utf8");
+  assert.match(patientApi, /async function timelineStatement\([\s\S]*?INSERT INTO patient_timeline_events[\s\S]*?SELECT \?,\?,\?,\?,\?,\?,\?,\?,\?,\? WHERE EXISTS \(/);
+  assert.doesNotMatch(patientApi, /appendTimeline\(/);
+
+  const expectedGuards = [
+    ["access_revoked", "patient_access_grants"],
+    ["access_granted", "patient_access_grants"],
+    ["patient_registered", "patients"],
+    ["encounter_created", "patient_encounters"],
+    ["workflow_task_created", "workflow_tasks"],
+    ["clinical_record_created", "clinical_records"]
+  ];
+  for (const [event, table] of expectedGuards) {
+    const eventAt = patientApi.indexOf('"'+event+'"');
+    assert.notEqual(eventAt, -1, "missing timeline event: " + event);
+    const statementAt = patientApi.lastIndexOf("timelineStatement(", eventAt);
+    assert.notEqual(statementAt, -1, "timeline event is not prepared before its batch: " + event);
+    const batchAt = patientApi.indexOf("await db.batch([", statementAt);
+    assert.ok(batchAt > statementAt && batchAt < eventAt, "timeline statement must be included in the source mutation batch: " + event);
+    const tableGuardAt = patientApi.indexOf("SELECT 1 FROM " + table, statementAt);
+    assert.ok(tableGuardAt > statementAt && tableGuardAt < batchAt, "timeline guard must check the committed source row: " + event);
+  }
+
+  let batchStatements = [];
+  let random = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        sql,
+        bind(...values) { return { sql, values }; },
+        async first() { return { code: "reception" }; }
+      };
+    },
+    async batch(statements) {
+      batchStatements = statements;
+      return statements.map(() => ({ meta: { changes: 1 } }));
+    }
+  };
+  const helpers = {
+    db,
+    json: (data, status = 200) => new Response(JSON.stringify(data), { status }),
+    fail: (message, status = 400) => new Response(JSON.stringify({ error: message }), { status }),
+    bodyJson: async () => ({ fullName: "Test Patient" }),
+    validText: (value, min, max) => typeof value === "string" && value.trim().length >= min && value.trim().length <= max,
+    randomHex: length => (++random).toString(16).padStart(length * 2, "0").slice(-length * 2),
+    audit: async () => {}
+  };
+  const response = await handlePatientApi(
+    new Request("https://example.test/api/org/patients", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ fullName: "Test Patient" })
+    }),
+    { ORG_DB: db, PATIENT_DATA_ENCRYPTION_KEY: "a".repeat(64), PATIENT_DATA_KEY_VERSION: 1 },
+    { organization_id: "org", user_id: "user", department_id: "org:reception", role: "department_manager" },
+    helpers
+  );
+  assert.equal(response.status, 201);
+  assert.equal(batchStatements.length, 3);
+  assert.ok(batchStatements.some(statement => statement.sql.includes("INSERT INTO patients")));
+  assert.ok(batchStatements.some(statement => statement.sql.includes("INSERT INTO audit_logs")));
+  assert.ok(batchStatements.some(statement => statement.sql.includes("INSERT INTO patient_timeline_events")));
+  const timeline = batchStatements.find(statement => statement.sql.includes("INSERT INTO patient_timeline_events"));
+  assert.match(timeline.sql, /WHERE EXISTS \(SELECT 1 FROM patients WHERE id=\? AND organization_id=\?\)/);
+});
