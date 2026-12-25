@@ -134,3 +134,17 @@ test("management overview API and dashboard use the same organization-scoped sum
   assert.ok(ui.includes('data.finance.forEach'));
   assert.ok(ui.includes('api("/api/org/security/health")'));
 });
+
+test("invoice payments are capped atomically and ledger/status updates depend on a successful payment", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const start = organization.indexOf('const invoicePayment=path.match(');
+  const end = organization.indexOf('return fail("مسیر مالی پیدا نشد."', start);
+  assert.notEqual(start, -1);
+  const payment = organization.slice(start, end);
+  assert.match(payment, /await db\.batch\(\[/);
+  assert.match(payment, /INSERT INTO finance_payments[\s\S]*?SELECT[\s\S]*?SUM\(p\.amount_minor\)[\s\S]*?\+\?<=i\.total_minor/);
+  assert.match(payment, /INSERT INTO finance_entries[\s\S]*?WHERE EXISTS \(SELECT 1 FROM finance_payments WHERE id=\? AND organization_id=\?\)/);
+  assert.match(payment, /UPDATE finance_invoices[\s\S]*?WHERE id=\? AND organization_id=\? AND EXISTS \(SELECT 1 FROM finance_payments WHERE id=\? AND organization_id=\?\)/);
+  assert.match(payment, /if\(!batch\[0\]\?\.meta\?\.changes\)return fail\([^;]+,409\);/);
+  assert.match(payment, /WHERE id=\? AND organization_id=\?/);
+});
