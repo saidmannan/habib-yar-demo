@@ -324,7 +324,7 @@ export async function handleOrganizationRequest(request,env){
    if(path==="/api/org/finance/entries"&&method==="POST"){
     const b=await bodyJson(request),type=b.type,category=String(b.category||"").trim(),currency=b.currency;
     const amount=Number(b.amount);
-    if(!["income","expense"].includes(type)||!validText(category,2,80)||!["AFN","USD"].includes(currency)||!Number.isFinite(amount)||amount<=0||amount>100000000||Math.round(amount*100)!==amount*100)return fail("نوع، کتگوری، واحد پول و مبلغ را درست وارد کنید؛ مبلغ تا دو رقم اعشار مجاز است.");
+    if(!["income","expense"].includes(type)||!validText(category,2,80)||!["AFN","USD"].includes(currency)||!Number.isFinite(amount)||amount<=0||amount>100000000||Math.abs(amount*100-Math.round(amount*100))>0.0000001)return fail("نوع، کتگوری، واحد پول و مبلغ را درست وارد کنید؛ مبلغ تا دو رقم اعشار مجاز است.");
     const account=await db.prepare("SELECT id,currency FROM finance_accounts WHERE id=? AND organization_id=? AND active=1").bind(b.accountId,session.organization_id).first();
     if(!account)return fail("حساب فعال پیدا نشد.",404);
     if(account.currency!==currency)return fail("واحد پول ثبت با واحد پول حساب مطابقت ندارد.");
