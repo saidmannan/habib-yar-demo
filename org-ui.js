@@ -684,6 +684,8 @@
       const allergies=makeField("حساسیت‌ها (در صورت نبودن بنویسید: ندارد)");
       const medications=makeField("دواهای فعلی (اختیاری)");
       const urgency=document.createElement("select");[["routine","عادی"],["urgent","عاجل"],["emergency","حالت اضطراری — ارزیابی فوری"]].forEach(([v,l])=>{const o=document.createElement("option");o.value=v;o.textContent=l;urgency.append(o);});
+      const urgencyHint=document.createElement("small");urgencyHint.textContent="موارد عاجل باید بدون انتظار در صف معمول، فوراً به مسئول عاجل شفاخانه معرفی شوند.";
+      urgency.addEventListener("change",()=>{urgencyHint.textContent=urgency.value==="emergency"?"حالت اضطراری: مریض را فوراً به بخش عاجل معرفی کنید؛ ثبت در سیستم جایگزین رسیدگی فوری نیست.":"موارد عاجل باید بدون انتظار در صف معمول، فوراً به مسئول عاجل شفاخانه معرفی شوند.";});
       const specialty=document.createElement("select");
       const specialties=["داخله عمومی","چشم","قلب و عروق","اطفال","نسایی و ولادی","اورتوپیدی","گوش، گلو و بینی","جلدی","اعصاب","جراحی عمومی","دندان‌پزشکی","روان‌پزشکی","نفرولوژی","رادیولوژی","لابراتوار","سایر"];
       specialties.forEach(v=>{const o=document.createElement("option");o.value=v;o.textContent=v;specialty.append(o);});
@@ -697,17 +699,22 @@
           const weekday=data.currentWeekday,clock=data.currentTime;
           const matches=(data.schedules||[]).filter(x=>x.active&&x.weekday===weekday&&x.start_time<=clock&&x.end_time>clock&&x.specialty===specialty.value);
           matches.forEach(x=>{const o=document.createElement("option");o.value=x.id;o.textContent=x.doctor_name+" · "+(x.location||"اتاق ثبت نشده");doctor.append(o);});
-          scheduleHint.textContent=matches.length?"داکتران دارای برنامه فعال این تخصص: "+matches.length:"در برنامه ثبت‌شده اکنون داکتر فعال این تخصص پیدا نشد؛ مراجعه به صف داکتران می‌رود.";
+          if(matches.length){scheduleHint.textContent="داکتران دارای برنامه فعال این تخصص: "+matches.length;}
+          else{
+            const future=(data.schedules||[]).filter(x=>x.active&&x.specialty===specialty.value).map(x=>({...x,daysUntil:(x.weekday-weekday+7)%7})).filter(x=>x.daysUntil>0||(x.daysUntil===0&&x.start_time>clock)).sort((a,b)=>a.daysUntil-b.daysUntil||a.start_time.localeCompare(b.start_time));
+            const next=future[0],days=["یکشنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنجشنبه","جمعه","شنبه"];
+            scheduleHint.textContent=next?"اکنون داکتر حاضر در برنامه ثبت‌شده نیست؛ نزدیک‌ترین برنامه بعدی: "+next.doctor_name+"، "+days[next.weekday]+" ساعت "+next.start_time+". مراجعه فعلی به صف داکتران می‌رود.":"داکتر فعال یا برنامه بعدی برای این تخصص ثبت نشده؛ مراجعه به صف داکتران می‌رود.";
+          }
         }catch(e){scheduleHint.textContent="برنامه داکتران دریافت نشد؛ مراجعه به صف عمومی فرستاده می‌شود.";}
       };
       const suggest=()=>{
         const t=complaint.value.toLowerCase();
         const rules=[[/چشم|دید|بینای|پلک/,"چشم"],[/قلب|سینه|تپش|نفس تنگ/,"قلب و عروق"],[/گوش|گلو|بینی|سینوس/,"گوش، گلو و بینی"],[/شکم|معده|روده|دل درد|بطنی/,"داخله عمومی"],[/تب|سرفه|گلو درد/,"داخله عمومی"],[/طفل|نوزاد|کودک/,"اطفال"],[/حاملگی|باردار|قاعدگی|رحم/,"نسایی و ولادی"],[/استخوان|مفصل|شکستگی|کمر/,"اورتوپیدی"]];
-        const found=rules.find(([p])=>p.test(t));if(found)specialty.value=found[1];loadSchedules();
+        const found=rules.find(([p])=>p.test(t));if(found&&specialty.value!==found[1]){specialty.value=found[1];loadSchedules();}
       };
       complaint.addEventListener("input",suggest);specialty.addEventListener("change",loadSchedules);
       const submit=makeButton("ثبت علت مراجعه و ارجاع");submit.type="submit";
-      form.append(sectionTitle,fullName,phone,nationalId,birthDate,complaint,onset,symptoms,history,allergies,medications,urgency,specialty,specialtyHint,doctor,scheduleHint,submit);
+      form.append(sectionTitle,fullName,phone,nationalId,birthDate,complaint,onset,symptoms,history,allergies,medications,urgency,urgencyHint,specialty,specialtyHint,doctor,scheduleHint,submit);
       form.addEventListener("submit",async event=>{
         event.preventDefault();if(!complaint.value.trim()){status.textContent="ثبت علت مراجعه الزامی است.";complaint.focus();return;}
         submit.disabled=true;status.textContent="در حال ثبت پرونده و ارجاع…";

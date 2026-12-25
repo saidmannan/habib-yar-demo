@@ -528,3 +528,8 @@ test("reception UI captures complaint, history, urgency and routes to the doctor
   assert.match(orgUi, /ارسال به صف عمومی داکتران/);
   assert.match(orgUi, /داکتر ارجاع‌شده/);
 });
+
+test("urgent intake warns reception to bypass routine waiting and shows next scheduled doctor when none is active", () => {
+  assert.match(orgUi, /ثبت در سیستم جایگزین رسیدگی فوری نیست/);
+  assert.match(orgUi, /نزدیک‌ترین برنامه بعدی/);
+});
