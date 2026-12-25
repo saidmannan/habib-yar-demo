@@ -387,3 +387,18 @@ test("patient timeline events are inserted atomically with their source mutation
   const timeline = batchStatements.find(statement => statement.sql.includes("INSERT INTO patient_timeline_events"));
   assert.match(timeline.sql, /WHERE EXISTS \(SELECT 1 FROM patients WHERE id=\? AND organization_id=\?\)/);
 });
+
+
+test("logout revokes the management session and writes its audit record atomically", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const start = organization.indexOf('if(path==="/api/org/logout"&&method==="POST")');
+  const end = organization.indexOf("const session=await getSession", start);
+  assert.notEqual(start, -1);
+  const logout = organization.slice(start, end);
+  assert.ok(logout.includes("await db.batch(["));
+  assert.ok(logout.includes("UPDATE management_sessions SET revoked_at"));
+  assert.ok(logout.includes("INSERT INTO audit_logs"));
+  assert.ok(logout.includes("'logout','session'"));
+  assert.ok(logout.includes("WHERE id_hash=? AND revoked_at=?"));
+  assert.doesNotMatch(logout, /\.run\(\)/);
+});
