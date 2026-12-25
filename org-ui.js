@@ -3,6 +3,19 @@
   const form = $("org-login-form"), loginPanel=$("organization-login"), orgView=$("organization-view");
   const loginMessage=$("org-login-message"), loginButton=$("org-login-submit");
   let currentUser=null;
+  let chatCard=null;
+  function setupChatModule(){
+    const grid=orgView.querySelector(".org-grid");
+    if(!grid)return;
+    chatCard=chatCard||document.querySelector("#public-view .chat-card")||document.querySelector(".chat-card");
+    if(!chatCard)return;
+    if(!grid.querySelector('[data-module="چت با هوش مصنوعی"]')){
+      const card=document.createElement("button");card.type="button";card.className="org-module";card.dataset.module="چت با هوش مصنوعی";card.dataset.detail="گفتگو با دستیار هوش مصنوعی شفاخانه.";
+      card.innerHTML="<span>✧</span><strong>چت با هوش مصنوعی</strong><small>گفتگو و دریافت راهنمایی هوشمند</small>";
+      grid.prepend(card);
+    }
+    chatCard.hidden=true;
+  }
   const departmentNames={finance:"مالی و حسابداری",information:"معلومات",pharmacy:"دواخانه",logistics:"گدام و تدارکات",hr:"منابع بشری و کارمندان",laboratory:"لابراتوار",radiology:"رادیولوژی و تصویربرداری",reception:"پذیرش و ثبت مراجعین",nursing:"پرستاری و مراقبت",wards:"بسترها و اتاق‌های مریضان",doctors:"داکتران و نوبت‌دهی",equipment:"تجهیزات و تأسیسات",general_services:"خدمات عمومی و تنظیف",public_relations:"خدمات و روابط عمومی"};
   async function api(path,options={}){
     const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options,headers:{"content-type":"application/json",...(options.headers||{})}});
@@ -163,7 +176,8 @@
       const detail=$("module-detail");if(detail)detail.hidden=false;
     }
     const map={finance:["مالی"],information:["معلومات"],pharmacy:["دواخانه"],logistics:["گدام"],hr:["منابع بشری"],laboratory:["لابراتوار"],radiology:["رادیولوژی"],reception:["پذیرش"],nursing:["پرستاری"],wards:["بسترها"],doctors:["داکتران"],equipment:["تجهیزات"],general_services:["خدمات عمومی"],public_relations:["خدمات و روابط عمومی"]};
-    orgView.querySelectorAll(".org-module").forEach(card=>{card.hidden=user.role==="department_manager"&&!(map[code]||[]).some(k=>(card.dataset.module||"").includes(k));});
+    setupChatModule();
+    orgView.querySelectorAll(".org-module").forEach(card=>{card.hidden=user.role==="department_manager"&&card.dataset.module!=="چت با هوش مصنوعی"&&!(map[code]||[]).some(k=>(card.dataset.module||"").includes(k));});
     const detail=$("module-detail");if(detail&&user.role==="department_manager"){detail.querySelector("strong").textContent="بخش اختصاصی شما";detail.querySelector("p").textContent=departmentNames[code]||"بخش تعیین‌شده";}
     if(user.role==="owner"||user.role==="general_manager"){addPanel();loadDepartments().then(loadUsers).catch(e=>{$("org-user-status").textContent=e.message;});}
     else{const p=$("org-user-admin");if(p)p.remove();}
@@ -669,6 +683,13 @@
   function showModule(card){
     if(currentUser?.role==="department_manager"&&card.hidden)return;
     const detail=$("module-detail");if(!detail)return;
+    if((card.dataset.module||"")==="چت با هوش مصنوعی"){
+      setupChatModule();detail.replaceChildren();
+      const heading=document.createElement("strong");heading.textContent="چت با هوش مصنوعی";
+      const intro=document.createElement("p");intro.textContent="برای گفتگو با دستیار هوشمند پیام خود را بنویسید.";
+      detail.append(heading,intro);if(chatCard){chatCard.hidden=false;detail.append(chatCard);}return;
+    }
+    if(chatCard)chatCard.hidden=true;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
     if(currentUser?.role==="general_manager"&&(card.dataset.module||"").includes("پذیرش")){openAppointmentsWorkspace();return;}
@@ -704,7 +725,7 @@ if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.mo
           const response=await fetch("/api/management/login",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({username:$("org-user").value.trim(),password:$("org-pass").value})});
           const data=await response.json();if(!response.ok)throw new Error(data.error||"ورود انجام نشد.");
           const old=await fetch("/api/management/session",{credentials:"same-origin",cache:"no-store"});const state=await old.json();if(!state.authenticated)throw new Error("نشست ایجاد نشد.");
-          loginPanel.hidden=true;orgView.hidden=false;$("public-view").hidden=true;
+          loginPanel.hidden=true;orgView.hidden=false;$("public-view").hidden=true;setupChatModule();
           const h=orgView.querySelector(".org-heading h2");if(h)h.textContent="بخش سازمانی — نسخه نمایشی";
           const n=orgView.querySelector(".org-notice");if(n)n.textContent="این ورود قدیمی صرفاً نمایشی است؛ برای حساب‌های مستقل، پایگاه داده سازمانی باید تنظیم شود.";
         }catch(oldError){loginMessage.textContent=oldError.message;}
@@ -716,7 +737,7 @@ if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.mo
   if(logout)logout.addEventListener("click",async event=>{
     event.preventDefault();event.stopImmediatePropagation();
     try{if(currentUser)await api("/api/org/logout",{method:"POST",body:"{}"});else await fetch("/api/management/logout",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});}catch(_){}
-    currentUser=null;orgView.hidden=true;$("public-view").hidden=false;
+    currentUser=null;if(chatCard){chatCard.hidden=false;$("public-view").append(chatCard);}orgView.hidden=true;$("public-view").hidden=false;
   },true);
   refresh().then(ok=>{if(!ok)fetch("/api/management/session",{credentials:"same-origin",cache:"no-store"}).then(r=>r.json()).then(s=>{if(s.authenticated){orgView.hidden=false;$("public-view").hidden=true;}}).catch(()=>{});});
 })();
