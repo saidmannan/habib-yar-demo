@@ -408,3 +408,33 @@ test("logout revokes the management session and writes its audit record atomical
   assert.ok(logout.includes("WHERE id_hash=? AND revoked_at=?"));
   assert.doesNotMatch(logout, /\.run\(\)/);
 });
+
+
+test("exceptional patient grants are limited to active clinical department managers", () => {
+  const grantStart = patientApi.indexOf('const grantMatch = path.match(');
+  const grantEnd = patientApi.indexOf('const patientMatch = path.match(', grantStart);
+  const grant = patientApi.slice(grantStart, grantEnd);
+  assert.match(grant, /JOIN departments d ON d\.id=u\.department_id AND d\.organization_id=u\.organization_id/);
+  assert.match(grant, /u\.role='department_manager' AND d\.active=1/);
+  assert.match(grant, /d\.code IN \('doctors','nursing','laboratory','radiology','pharmacy','reception'\)/);
+  assert.doesNotMatch(grant, /SELECT id,active FROM users/);
+});
+
+test("finance department can invoice only patients with an active billing workflow task", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const start = organization.indexOf('if(path==="/api/org/finance/invoices"&&method==="POST")');
+  const end = organization.indexOf('const invoicePayment=path.match(', start);
+  const route = organization.slice(start, end);
+  assert.match(route, /wt\.target_department_id=\? AND wt\.task_type='billing' AND wt\.status IN \('pending','accepted','in_progress','awaiting_approval'\)/);
+  assert.match(route, /canManage\?1:0/);
+});
+
+test("appointment status changes follow pending-confirmed-completed and cancellation transitions", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const start = organization.indexOf('const match=path.match(/^\\/api\\/org\\/appointments');
+  const end = organization.indexOf('return fail("مسیر نوبت‌دهی پیدا نشد."', start);
+  const route = organization.slice(start, end);
+  assert.match(route, /b\.status==="confirmed"\?\["pending"\]:b\.status==="completed"\?\["confirmed"\]:\["pending","confirmed"\]/);
+  assert.match(route, /status IN \(" \+ statusSlots \+ "\)/);
+  assert.match(route, /\.\.\.allowedFrom/);
+});
