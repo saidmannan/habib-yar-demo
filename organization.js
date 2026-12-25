@@ -378,6 +378,9 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE TABLE IF NOT EXISTS finance_accounts (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, currency TEXT NOT NULL CHECK(currency IN ('AFN','USD')), active INTEGER NOT NULL DEFAULT 1, created_by TEXT, created_at INTEGER NOT NULL, UNIQUE(organization_id,name,currency))").run();
    await db.prepare("CREATE TABLE IF NOT EXISTS finance_entries (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, account_id TEXT NOT NULL, entry_type TEXT NOT NULL CHECK(entry_type IN ('income','expense')), category TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor>0), currency TEXT NOT NULL CHECK(currency IN ('AFN','USD')), reference TEXT, description TEXT, created_by TEXT, created_at INTEGER NOT NULL, FOREIGN KEY(account_id) REFERENCES finance_accounts(id))").run();
    await db.prepare("CREATE INDEX IF NOT EXISTS finance_entries_org_created ON finance_entries(organization_id,created_at DESC)").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS finance_invoices (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,invoice_number TEXT NOT NULL,patient_id TEXT,category TEXT NOT NULL,total_minor INTEGER NOT NULL CHECK(total_minor>0),currency TEXT NOT NULL CHECK(currency IN ('AFN','USD')),status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','partial','paid','cancelled')),created_by TEXT,created_at INTEGER NOT NULL,UNIQUE(organization_id,invoice_number))").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS finance_payments (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,invoice_id TEXT NOT NULL,account_id TEXT NOT NULL,amount_minor INTEGER NOT NULL CHECK(amount_minor>0),currency TEXT NOT NULL CHECK(currency IN ('AFN','USD')),method TEXT NOT NULL CHECK(method IN ('cash','transfer','card')),reference TEXT,created_by TEXT,created_at INTEGER NOT NULL,FOREIGN KEY(invoice_id) REFERENCES finance_invoices(id),FOREIGN KEY(account_id) REFERENCES finance_accounts(id))").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS finance_invoices_org_date ON finance_invoices(organization_id,created_at DESC)").run();
    if(path==="/api/org/finance/accounts"&&method==="GET"){
     const accounts=await db.prepare("SELECT a.id,a.name,a.currency,a.active,a.created_at,COALESCE(SUM(CASE WHEN e.entry_type='income' THEN e.amount_minor WHEN e.entry_type='expense' THEN -e.amount_minor ELSE 0 END),0) AS balance_minor FROM finance_accounts a LEFT JOIN finance_entries e ON e.account_id=a.id AND e.organization_id=a.organization_id WHERE a.organization_id=? GROUP BY a.id ORDER BY a.name").bind(session.organization_id).all();
     return json({accounts:accounts.results||[]});
@@ -409,6 +412,43 @@ export async function handleOrganizationRequest(request,env){
     await db.prepare("INSERT INTO finance_entries (id,organization_id,account_id,entry_type,category,amount_minor,currency,reference,description,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,account.id,type,category,minor,currency,b.reference?b.reference.trim():null,b.description?b.description.trim():null,session.user_id,createdAt).run();
     await audit(db,session.organization_id,session.user_id,type==="income"?"finance_income_recorded":"finance_expense_recorded","finance_entry",id,session.department_id,{amountMinor:minor,currency,category});
     return json({ok:true,id},201);
+   }
+
+   if(path==="/api/org/finance/invoices"&&method==="GET"){
+    const rows=await db.prepare("SELECT i.id,i.invoice_number,i.patient_id,i.category,i.total_minor,i.currency,i.status,i.created_at,COALESCE(SUM(p.amount_minor),0) AS paid_minor FROM finance_invoices i LEFT JOIN finance_payments p ON p.invoice_id=i.id AND p.organization_id=i.organization_id WHERE i.organization_id=? GROUP BY i.id ORDER BY i.created_at DESC LIMIT 200").bind(session.organization_id).all();
+    return json({invoices:rows.results||[]});
+   }
+   if(path==="/api/org/finance/invoices"&&method==="POST"){
+    const b=await bodyJson(request),category=String(b.category||"").trim(),currency=b.currency,amount=Number(b.amount);
+    if(!validText(category,2,80)||!["AFN","USD"].includes(currency)||!Number.isFinite(amount)||amount<=0||amount>100000000||Math.abs(amount*100-Math.round(amount*100))>0.0000001)return fail("کتگوری، واحد پول و مبلغ فاکتور را درست وارد کنید.");
+    let patientId=null;
+    if(b.patientNumber){const patient=await db.prepare("SELECT id FROM patients WHERE organization_id=? AND patient_number=?").bind(session.organization_id,String(b.patientNumber).trim()).first();if(!patient)return fail("شماره پرونده مریض پیدا نشد.",404);patientId=patient.id;}
+    const id=randomHex(16),now=Date.now(),invoiceNumber=validText(b.invoiceNumber,2,50)?b.invoiceNumber.trim():"INV-"+new Date(now).toISOString().slice(0,10).replaceAll("-","")+"-"+randomHex(3).toUpperCase();
+    try{await db.prepare("INSERT INTO finance_invoices (id,organization_id,invoice_number,patient_id,category,total_minor,currency,status,created_by,created_at) VALUES (?,?,?,?,?,?,?,'pending',?,?)").bind(id,session.organization_id,invoiceNumber,patientId,category,Math.round(amount*100),currency,session.user_id,now).run();}
+    catch(e){if(String(e).includes("UNIQUE"))return fail("شماره فاکتور قبلاً استفاده شده است.",409);throw e;}
+    await audit(db,session.organization_id,session.user_id,"finance_invoice_created","finance_invoice",id,session.department_id,{currency,amountMinor:Math.round(amount*100)});
+    return json({ok:true,id,invoiceNumber},201);
+   }
+   const invoicePayment=path.match(/^\\/api\\/org\\/finance\\/invoices\\/([a-f0-9]{32})\\/payments$/i);
+   if(invoicePayment&&method==="POST"){
+    const b=await bodyJson(request),amount=Number(b.amount);
+    if(!Number.isFinite(amount)||amount<=0||amount>100000000||Math.abs(amount*100-Math.round(amount*100))>0.0000001||!["cash","transfer","card"].includes(b.method))return fail("مبلغ و روش پرداخت را درست وارد کنید.");
+    const invoice=await db.prepare("SELECT id,invoice_number,total_minor,currency,status FROM finance_invoices WHERE id=? AND organization_id=?").bind(invoicePayment[1],session.organization_id).first();
+    if(!invoice||invoice.status==="cancelled")return fail("فاکتور فعال پیدا نشد.",404);
+    const account=await db.prepare("SELECT id,currency FROM finance_accounts WHERE id=? AND organization_id=? AND active=1").bind(b.accountId,session.organization_id).first();
+    if(!account||account.currency!==invoice.currency)return fail("حساب فعال با واحد پول فاکتور انتخاب کنید.");
+    const paid=await db.prepare("SELECT COALESCE(SUM(amount_minor),0) AS total FROM finance_payments WHERE invoice_id=? AND organization_id=?").bind(invoice.id,session.organization_id).first();
+    const minor=Math.round(amount*100),remaining=Number(invoice.total_minor)-Number(paid?.total||0);
+    if(minor>remaining)return fail("مبلغ پرداخت از باقی‌مانده فاکتور بیشتر است.",409);
+    if(b.reference!==undefined&&!validText(b.reference,1,100))return fail("شماره مرجع معتبر نیست.");
+    const id=randomHex(16),now=Date.now(),nextPaid=Number(paid?.total||0)+minor,nextStatus=nextPaid>=Number(invoice.total_minor)?"paid":"partial";
+    await db.batch([
+     db.prepare("INSERT INTO finance_payments (id,organization_id,invoice_id,account_id,amount_minor,currency,method,reference,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,invoice.id,account.id,minor,invoice.currency,b.method,b.reference?b.reference.trim():null,session.user_id,now),
+     db.prepare("INSERT INTO finance_entries (id,organization_id,account_id,entry_type,category,amount_minor,currency,reference,description,created_by,created_at) VALUES (?,?,?,'income',?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,account.id,"دریافت فاکتور "+invoice.invoice_number,minor,invoice.currency,b.reference?b.reference.trim():invoice.invoice_number,"پرداخت فاکتور "+invoice.invoice_number,session.user_id,now),
+     db.prepare("UPDATE finance_invoices SET status=? WHERE id=? AND organization_id=?").bind(nextStatus,invoice.id,session.organization_id)
+    ]);
+    await audit(db,session.organization_id,session.user_id,"finance_invoice_payment_received","finance_payment",id,session.department_id,{invoiceId:invoice.id,amountMinor:minor,currency:invoice.currency});
+    return json({ok:true,id,paidMinor:nextPaid,remainingMinor:Number(invoice.total_minor)-nextPaid,status:nextStatus},201);
    }
    return fail("مسیر مالی پیدا نشد.",404);
   }
