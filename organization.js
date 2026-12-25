@@ -559,6 +559,10 @@ export async function handleOrganizationRequest(request,env){
     if(session.role!=="department_manager"||!managerAllowed)return fail("فقط پذیرش یا مدیر داکتران می‌تواند نوبت ثبت کند.",403);
     const b=await bodyJson(request),patientNumber=String(b.patientNumber||"").trim(),doctorName=String(b.doctorName||"").trim(),scheduledAt=Date.parse(b.scheduledAt);
     if(!validText(patientNumber,2,40)||!validText(doctorName,2,120)||!Number.isFinite(scheduledAt)||scheduledAt<Date.now()-60000)return fail("شماره پرونده، نام داکتر و زمان آینده را درست وارد کنید.");
+    const scheduledDoctor=await db.prepare("SELECT id FROM doctor_schedules WHERE organization_id=? AND doctor_name=? AND active=1 LIMIT 1").bind(session.organization_id,doctorName).first();
+    if(!scheduledDoctor)return fail("این داکتر در برنامه فعال داکتران ثبت نشده است.",409);
+    const conflict=await db.prepare("SELECT id FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed') LIMIT 1").bind(session.organization_id,doctorName,scheduledAt).first();
+    if(conflict)return fail("برای این داکتر در همین زمان نوبت دیگری ثبت شده است.",409);
     const patient=await db.prepare("SELECT id FROM patients WHERE organization_id=? AND patient_number=?").bind(session.organization_id,patientNumber).first();
     if(!patient)return fail("شماره پرونده در این سازمان پیدا نشد.",404);
     const allowed=await db.prepare("SELECT id FROM patients p WHERE p.id=? AND p.organization_id=? AND ((?='reception' AND p.created_by=?) OR EXISTS(SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS(SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?))").bind(patient.id,session.organization_id,session.department_id===receptionId?"reception":"",session.user_id,session.department_id,session.user_id,Date.now()).first();
