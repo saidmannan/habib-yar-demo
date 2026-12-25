@@ -192,6 +192,30 @@
 
 
 
+
+  async function openReportsWorkspace(){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent="گزارش مدیریتی شفاخانه";
+    const intro=document.createElement("p");intro.textContent="نمای کلی فعالیت سازمان بر اساس ثبت‌های موجود در پایگاه داده.";
+    const status=document.createElement("p");status.style.cssText="font-size:11px;color:#71877f";
+    const grid=document.createElement("div");grid.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px";
+    const finance=document.createElement("div");finance.style.cssText="display:grid;gap:6px;margin-top:12px;padding:10px;border:1px solid #dce8e4;border-radius:10px";
+    detail.append(title,intro,status,grid,finance);
+    try{
+      const data=await api("/api/org/reports/overview");grid.replaceChildren();
+      const labels=[["departments","بخش‌های فعال"],["activeUsers","حساب‌های فعال"],["departmentManagers","مدیران بخش"],["patients","پرونده‌های مریضان"],["openEncounters","مراجعه‌های باز"],["pendingTasks","درخواست‌های در جریان"],["financeEntries","ثبت‌های مالی"],["activeStaff","کارمندان فعال"],["openOperations","کارهای عملیاتی باز"],["lowStockItems","اقلام با موجودی کم"]];
+      labels.forEach(([key,label])=>{const card=document.createElement("div");card.style.cssText="padding:10px;border:1px solid #e2ece7;border-radius:9px;background:#fbfdfc";
+        const caption=document.createElement("small");caption.textContent=label;caption.style.cssText="display:block;font-size:10px;color:#71877f";
+        const value=document.createElement("strong");value.textContent=data.summary[key]===null?"ثبت نشده":String(data.summary[key]);value.style.cssText="display:block;font-size:19px;margin-top:5px;color:#126f64";
+        card.append(caption,value);grid.append(card);
+      });
+      finance.replaceChildren();const heading=document.createElement("strong");heading.textContent="خلاصه مالی به تفکیک ارز";finance.append(heading);
+      if(!data.finance.length){const empty=document.createElement("small");empty.textContent="هنوز ثبت مالی وجود ندارد یا دفتر مالی راه‌اندازی نشده است.";finance.append(empty);}
+      data.finance.forEach(row=>{const line=document.createElement("p");line.style.cssText="margin:0;font-size:11px";line.textContent=(row.currency==="AFN"?"افغانی":"دالر")+" — عواید: "+(Number(row.income_minor||0)/100).toFixed(2)+" · مصارف: "+(Number(row.expense_minor||0)/100).toFixed(2);finance.append(line);});
+      status.textContent="مواردی که «ثبت نشده» نشان داده می‌شوند هنوز در پایگاه داده ایجاد نشده‌اند.";
+    }catch(e){status.textContent=e.message;}
+  }
+
   async function openHrWorkspace(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent="منابع بشری — فهرست کارمندان";
@@ -454,6 +478,7 @@
     const code=(currentUser?.departmentId||"").split(":").pop();
     if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
     if(code==="hr"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("منابع بشری"))){openHrWorkspace();return;}
+    if(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مدیریت عمومی")){openReportsWorkspace();return;}
     const operationMap=[["information","معلومات"],["wards","بسترها"],["equipment","تجهیزات"],["general_services","خدمات عمومی"],["public_relations","روابط عمومی"]];
     const operation=operationMap.find(([key,label])=>code===key||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes(label)));
     if(operation){openOperationsWorkspace(operation[0],card.dataset.module||departmentNames[operation[0]]);return;}if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){openPatientWorkspace(code);return;}
