@@ -146,6 +146,77 @@ export async function handleOrganizationRequest(request,env){
    return json({ok:true,message:"رمز تغییر کرد؛ لطفاً دوباره وارد شوید."},200,{"set-cookie":cookieHeader("",0)});
   }
   if(session.must_change_password)return fail("برای ادامه، ابتدا باید رمز موقت خود را تغییر دهید.",403);
+
+  // Private durable AI conversations, strictly scoped to the authenticated user and organization.
+  if(path==="/api/org/chat/conversations"&&method==="GET"){
+   const rows=await db.prepare("SELECT id,title,created_at,updated_at,(SELECT COUNT(*) FROM org_chat_messages m WHERE m.conversation_id=c.id AND m.organization_id=c.organization_id AND m.user_id=c.user_id) AS message_count FROM org_chat_conversations c WHERE organization_id=? AND user_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.organization_id,session.user_id).all();
+   return json({conversations:rows.results||[]});
+  }
+  if(path==="/api/org/chat/conversations"&&method==="POST"){
+   const b=await bodyJson(request),title=typeof b.title==="string"?b.title.trim().slice(0,80):"گفتگوی تازه";
+   const id=randomHex(16),now=Date.now();
+   await db.prepare("INSERT INTO org_chat_conversations (id,organization_id,user_id,title,memory_summary,summary_message_count,created_at,updated_at) VALUES (?,?,?,?,'',0,?,?)").bind(id,session.organization_id,session.user_id,title||"گفتگوی تازه",now,now).run();
+   await audit(db,session.organization_id,session.user_id,"ai_conversation_created","ai_conversation",id,session.department_id);
+   return json({conversation:{id,title:title||"گفتگوی تازه",created_at:now,updated_at:now}},201);
+  }
+  const chatConversationMatch=path.match(/^\/api\/org\/chat\/conversations\/([a-f0-9]{32})$/i);
+  if(chatConversationMatch&&method==="DELETE"){
+   const id=chatConversationMatch[1];
+   const result=await db.prepare("DELETE FROM org_chat_conversations WHERE id=? AND organization_id=? AND user_id=?").bind(id,session.organization_id,session.user_id).run();
+   if(!result.meta?.changes)return fail("گفتگو پیدا نشد یا به حساب شما تعلق ندارد.",404);
+   await audit(db,session.organization_id,session.user_id,"ai_conversation_deleted","ai_conversation",id,session.department_id);
+   return json({ok:true});
+  }
+  if(path==="/api/org/chat/messages"&&method==="GET"){
+   const id=url.searchParams.get("conversationId")||"";
+   if(!/^[a-f0-9]{32}$/i.test(id))return fail("شناسه گفتگو معتبر نیست.");
+   const owner=await db.prepare("SELECT id FROM org_chat_conversations WHERE id=? AND organization_id=? AND user_id=?").bind(id,session.organization_id,session.user_id).first();
+   if(!owner)return fail("گفتگو پیدا نشد یا به حساب شما تعلق ندارد.",404);
+   const rows=await db.prepare("SELECT id,role,content,created_at FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=? ORDER BY created_at ASC,id ASC LIMIT 500").bind(id,session.organization_id,session.user_id).all();
+   return json({messages:rows.results||[]});
+  }
+  if(path==="/api/org/chat/send"&&method==="POST"){
+   const b=await bodyJson(request),message=typeof b.message==="string"?b.message.trim():"";
+   if(!message||message.length>4000)return fail("پیام باید بین ۱ تا ۴۰۰۰ حرف باشد.");
+   let conversationId=typeof b.conversationId==="string"?b.conversationId:"";
+   if(conversationId&&!/^[a-f0-9]{32}$/i.test(conversationId))return fail("شناسه گفتگو معتبر نیست.");
+   let conversation;
+   if(conversationId){
+    conversation=await db.prepare("SELECT id,title,memory_summary,summary_message_count FROM org_chat_conversations WHERE id=? AND organization_id=? AND user_id=?").bind(conversationId,session.organization_id,session.user_id).first();
+    if(!conversation)return fail("گفتگو پیدا نشد یا به حساب شما تعلق ندارد.",404);
+   }else{
+    conversationId=randomHex(16);const now=Date.now();
+    await db.prepare("INSERT INTO org_chat_conversations (id,organization_id,user_id,title,memory_summary,summary_message_count,created_at,updated_at) VALUES (?,?,?,'گفتگوی تازه','',0,?,?)").bind(conversationId,session.organization_id,session.user_id,now,now).run();
+    conversation={id:conversationId,title:"گفتگوی تازه",memory_summary:"",summary_message_count:0};
+   }
+   if(!env.AI)return fail("موتور هوش مصنوعی هنوز فعال نیست.",503);
+   const recent=await db.prepare("SELECT role,content FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=? ORDER BY created_at DESC,id DESC LIMIT 24").bind(conversationId,session.organization_id,session.user_id).all();
+   const history=(recent.results||[]).reverse().map(m=>({role:m.role,content:String(m.content).slice(0,3500)}));
+   const systemText="تو دستیار هوشمند داخلی محیا برای شفاخانه بین‌المللی حبیب‌یار هستی. زبان پیام تازه را تشخیص بده و فقط به همان زبان پاسخ بده. برای معلوماتی که از داده‌های واقعی سیستم در دسترس نیست حدس نزن. موجودی بستر، نوبت، قیمت، حساب مالی، کارمند یا اطلاعات مریض را جعل نکن. این چت جایگزین تشخیص یا دستور درمانی نیست. از کاربر بخواه معلومات هویتی یا جزئیات محرمانه مریضان را وارد نکند. خلاصه حافظه همین گفتگوی شخصی: "+String(conversation.memory_summary||"هنوز خلاصه‌ای ثبت نشده است.").slice(0,4000);
+   const messages=[{role:"system",content:systemText},...history,{role:"user",content:message}];
+   let result=null;
+   for(const model of ["@cf/meta/llama-3.3-70b-instruct-fp8-fast","@cf/meta/llama-3.1-8b-instruct-fast"]){try{result=await env.AI.run(model,{messages,max_tokens:700,temperature:0.25});break;}catch(_){}}
+   const answer=result?.response||result?.result?.response||result?.choices?.[0]?.message?.content;
+   if(!answer)return fail("پاسخی از هوش مصنوعی دریافت نشد؛ پیام ذخیره نشد. لطفاً دوباره تلاش کنید.",502);
+   const now=Date.now(),userMessageId=randomHex(16),assistantMessageId=randomHex(16);
+   const title=conversation.title==="گفتگوی تازه"?message.slice(0,64):conversation.title;
+   const writes=[
+    db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content,created_at) VALUES (?,?,?,?, 'user',?,?)").bind(userMessageId,conversationId,session.organization_id,session.user_id,message,now),
+    db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content,created_at) VALUES (?,?,?,?, 'assistant',?,?)").bind(assistantMessageId,conversationId,session.organization_id,session.user_id,String(answer).slice(0,12000),now+1),
+    db.prepare("UPDATE org_chat_conversations SET title=?,updated_at=? WHERE id=? AND organization_id=? AND user_id=?").bind(title,now+1,conversationId,session.organization_id,session.user_id)
+   ];
+   const total=Number(conversation.summary_message_count||0)+history.length+2;
+   if(total>=24&&total%24<2){
+    try{
+     const sum=await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast",{messages:[{role:"system",content:"خلاصه فشرده و دقیق حافظه این گفتگو را به زبان دری بنویس. تصمیم‌ها، ترجیحات و کارهای باز را نگه‌دار؛ رمزها، اسرار و اطلاعات شناسایی مریضان را حذف کن. حداکثر ۱۲۰۰ حرف."},{role:"user",content:JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:String(answer)}]).slice(-14000)}],max_tokens:450,temperature:0.1});
+     const summary=String(sum?.response||"").slice(0,4000);
+     if(summary)writes.push(db.prepare("UPDATE org_chat_conversations SET memory_summary=?,summary_message_count=? WHERE id=? AND organization_id=? AND user_id=?").bind(summary,total,conversationId,session.organization_id,session.user_id));
+    }catch(_){}
+   }
+   await db.batch(writes);
+   return json({ok:true,conversationId,title,answer:String(answer).slice(0,12000),saved:true});
+  }
+
   const patientResponse = await handlePatientApi(request, env, session, { db, json, fail, bodyJson, validText, randomHex, audit });
   if(patientResponse)return patientResponse;
   const canManage=session.role==="owner"||session.role==="general_manager";
