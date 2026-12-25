@@ -2,6 +2,9 @@ name: Deploy isolated MAHYA preview
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/organization-accounts-rbac
 
 permissions:
   contents: read
