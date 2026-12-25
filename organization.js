@@ -172,8 +172,16 @@ export async function handleOrganizationRequest(request,env){
    if(!/^[a-f0-9]{32}$/i.test(id))return fail("شناسه گفتگو معتبر نیست.");
    const owner=await db.prepare("SELECT id FROM org_chat_conversations WHERE id=? AND organization_id=? AND user_id=?").bind(id,session.organization_id,session.user_id).first();
    if(!owner)return fail("گفتگو پیدا نشد یا به حساب شما تعلق ندارد.",404);
-   const rows=await db.prepare("SELECT id,role,content,created_at FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=? ORDER BY created_at ASC,id ASC LIMIT 500").bind(id,session.organization_id,session.user_id).all();
-   return json({messages:rows.results||[]});
+   if(!env.PATIENT_DATA_ENCRYPTION_KEY)return fail("کلید رمزگذاری حافظه گفتگو تنظیم نشده است.",503);
+   const rows=await db.prepare("SELECT id,role,content_ciphertext,created_at FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=? ORDER BY created_at ASC,id ASC LIMIT 500").bind(id,session.organization_id,session.user_id).all();
+   const messages=[];
+   try{
+    for(const row of rows.results||[]){
+     const payload=await decryptPatientPayload(row.content_ciphertext,env,{organizationId:session.organization_id,recordId:row.id,purpose:"org_ai_chat_message"});
+     messages.push({id:row.id,role:row.role,content:String(payload.content||""),created_at:row.created_at});
+    }
+   }catch(_){return fail("خواندن حافظه گفتگو به دلیل مشکل رمزگذاری ممکن نشد.",503);}
+   return json({messages});
   }
   if(path==="/api/org/chat/send"&&method==="POST"){
    const b=await bodyJson(request),message=typeof b.message==="string"?b.message.trim():"";
@@ -192,7 +200,13 @@ export async function handleOrganizationRequest(request,env){
    if(!env.AI)return fail("موتور هوش مصنوعی هنوز فعال نیست.",503);
    const recent=await db.prepare("SELECT role,content FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=? ORDER BY created_at DESC,id DESC LIMIT 24").bind(conversationId,session.organization_id,session.user_id).all();
    const history=(recent.results||[]).reverse().map(m=>({role:m.role,content:String(m.content).slice(0,3500)}));
-   const systemText="تو دستیار هوشمند داخلی محیا برای شفاخانه بین‌المللی حبیب‌یار هستی. زبان پیام تازه را تشخیص بده و فقط به همان زبان پاسخ بده. برای معلوماتی که از داده‌های واقعی سیستم در دسترس نیست حدس نزن. موجودی بستر، نوبت، قیمت، حساب مالی، کارمند یا اطلاعات مریض را جعل نکن. این چت جایگزین تشخیص یا دستور درمانی نیست. از کاربر بخواه معلومات هویتی یا جزئیات محرمانه مریضان را وارد نکند. خلاصه حافظه همین گفتگوی شخصی: "+String(conversation.memory_summary||"هنوز خلاصه‌ای ثبت نشده است.").slice(0,4000);
+   if(!env.PATIENT_DATA_ENCRYPTION_KEY)return fail("کلید رمزگذاری حافظه گفتگو تنظیم نشده است.",503);
+   let memorySummary="";
+   if(conversation.memory_summary_ciphertext){
+    try{const stored=await decryptPatientPayload(conversation.memory_summary_ciphertext,env,{organizationId:session.organization_id,recordId:conversationId,purpose:"org_ai_chat_memory_summary"});memorySummary=String(stored.summary||"");}
+    catch(_){return fail("خواندن خلاصه حافظه گفتگو به دلیل مشکل رمزگذاری ممکن نشد.",503);}
+   }
+   const systemText="تو دستیار هوشمند داخلی محیا برای شفاخانه بین‌المللی حبیب‌یار هستی. زبان پیام تازه را تشخیص بده و فقط به همان زبان پاسخ بده. برای معلوماتی که از داده‌های واقعی سیستم در دسترس نیست حدس نزن. موجودی بستر، نوبت، قیمت، حساب مالی، کارمند یا اطلاعات مریض را جعل نکن. این چت جایگزین تشخیص یا دستور درمانی نیست. از کاربر بخواه معلومات هویتی یا جزئیات محرمانه مریضان را وارد نکند. خلاصه حافظه همین گفتگوی شخصی: "+memorySummary.slice(0,4000);
    const messages=[{role:"system",content:systemText},...history,{role:"user",content:message}];
    let result=null;
    for(const model of ["@cf/meta/llama-3.3-70b-instruct-fp8-fast","@cf/meta/llama-3.1-8b-instruct-fast"]){try{result=await env.AI.run(model,{messages,max_tokens:700,temperature:0.25});break;}catch(_){}}
@@ -200,9 +214,11 @@ export async function handleOrganizationRequest(request,env){
    if(!answer)return fail("پاسخی از هوش مصنوعی دریافت نشد؛ پیام ذخیره نشد. لطفاً دوباره تلاش کنید.",502);
    const now=Date.now(),userMessageId=randomHex(16),assistantMessageId=randomHex(16);
    const title=conversation.title==="گفتگوی تازه"?message.slice(0,64):conversation.title;
+   const userCipher=await encryptPatientPayload({content:message},env,{organizationId:session.organization_id,recordId:userMessageId,purpose:"org_ai_chat_message"});
+   const assistantCipher=await encryptPatientPayload({content:String(answer).slice(0,6000)},env,{organizationId:session.organization_id,recordId:assistantMessageId,purpose:"org_ai_chat_message"});
    const writes=[
-    db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content,created_at) VALUES (?,?,?,?, 'user',?,?)").bind(userMessageId,conversationId,session.organization_id,session.user_id,message,now),
-    db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content,created_at) VALUES (?,?,?,?, 'assistant',?,?)").bind(assistantMessageId,conversationId,session.organization_id,session.user_id,String(answer).slice(0,12000),now+1),
+    db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content_ciphertext,created_at) VALUES (?,?,?,?, 'user',?,?)").bind(userMessageId,conversationId,session.organization_id,session.user_id,userCipher,now),
+    db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content_ciphertext,created_at) VALUES (?,?,?,?, 'assistant',?,?)").bind(assistantMessageId,conversationId,session.organization_id,session.user_id,assistantCipher,now+1),
     db.prepare("UPDATE org_chat_conversations SET title=?,updated_at=? WHERE id=? AND organization_id=? AND user_id=?").bind(title,now+1,conversationId,session.organization_id,session.user_id)
    ];
    const priorCount=await db.prepare("SELECT COUNT(*) AS total FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=?").bind(conversationId,session.organization_id,session.user_id).first();
@@ -210,8 +226,11 @@ export async function handleOrganizationRequest(request,env){
    if(total>=24&&total%24===0){
     try{
      const sum=await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast",{messages:[{role:"system",content:"خلاصه فشرده و دقیق حافظه این گفتگو را به زبان دری بنویس. تصمیم‌ها، ترجیحات و کارهای باز را نگه‌دار؛ رمزها، اسرار و اطلاعات شناسایی مریضان را حذف کن. حداکثر ۱۲۰۰ حرف."},{role:"user",content:JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:String(answer)}]).slice(-14000)}],max_tokens:450,temperature:0.1});
-     const summary=String(sum?.response||"").slice(0,4000);
-     if(summary)writes.push(db.prepare("UPDATE org_chat_conversations SET memory_summary=?,summary_message_count=? WHERE id=? AND organization_id=? AND user_id=?").bind(summary,total,conversationId,session.organization_id,session.user_id));
+     const summary=String(sum?.response||"").slice(0,1200);
+     if(summary){
+      const summaryCipher=await encryptPatientPayload({summary},env,{organizationId:session.organization_id,recordId:conversationId,purpose:"org_ai_chat_memory_summary"});
+      writes.push(db.prepare("UPDATE org_chat_conversations SET memory_summary_ciphertext=?,summary_message_count=? WHERE id=? AND organization_id=? AND user_id=?").bind(summaryCipher,total,conversationId,session.organization_id,session.user_id));
+     }
     }catch(_){}
    }
    await db.batch(writes);
