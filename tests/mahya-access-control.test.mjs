@@ -193,3 +193,46 @@ test("financial, stock, and appointment mutations commit their audit records ato
   const inventoryCreate = organization.slice(inventoryCreateStart, inventoryCreateEnd);
   assert.ok(inventoryCreate.indexOf("INSERT INTO inventory_items") < inventoryCreate.indexOf("INSERT INTO audit_logs", inventoryCreate.indexOf("INSERT INTO inventory_items")) && inventoryCreate.indexOf("WHERE EXISTS (SELECT 1 FROM inventory_items") > inventoryCreate.indexOf("INSERT INTO inventory_items"));
 });
+
+
+test("HR, operations, ward, and doctor-schedule mutations commit audit records atomically", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const hrStart = organization.indexOf('if(path.startsWith("/api/org/hr/attendance")');
+  const hrEnd = organization.indexOf('const operationalModules=', hrStart);
+  const hr = organization.slice(hrStart, hrEnd);
+  for (const [action, table] of [
+    ["hr_attendance_recorded", "hr_attendance"],
+    ["hr_leave_requested", "hr_leave_requests"],
+    ["hr_leave_reviewed", "hr_leave_requests"],
+    ["hr_staff_created", "hr_staff_records"],
+    ["hr_staff_status_changed", "hr_staff_records"]
+  ]) {
+    assert.ok(hr.includes(action), "missing HR audit action: " + action);
+    assert.ok(hr.includes("INSERT INTO audit_logs"));
+    assert.ok(hr.includes("WHERE EXISTS (SELECT 1 FROM " + table), "audit must depend on committed " + table);
+  }
+
+  const operationsStart = organization.indexOf("const operationalModules=");
+  const operationsEnd = organization.indexOf('if(path.startsWith("/api/org/finance/"))');
+  const operations = organization.slice(operationsStart, operationsEnd);
+  for (const action of ["operation_record_created", "operation_record_updated"]) {
+    assert.ok(operations.includes(action), "missing operations audit action: " + action);
+  }
+  assert.ok(operations.includes("WHERE EXISTS (SELECT 1 FROM organization_operation_records"));
+
+  const wardsStart = organization.indexOf('if(path.startsWith("/api/org/wards/beds"))');
+  const wardsEnd = organization.indexOf('if(path.startsWith("/api/org/pharmacy/"))', wardsStart);
+  const wards = organization.slice(wardsStart, wardsEnd);
+  for (const action of ["ward_bed_created", "ward_bed_status_changed"]) {
+    assert.ok(wards.includes(action), "missing ward audit action: " + action);
+  }
+  assert.ok(wards.includes("WHERE EXISTS (SELECT 1 FROM ward_beds"));
+
+  const doctorsStart = organization.indexOf('if(path.startsWith("/api/org/doctors/schedule"))');
+  const doctorsEnd = organization.indexOf('if(path===" /api/org/inventory"', doctorsStart);
+  const doctors = organization.slice(doctorsStart, doctorsEnd === -1 ? undefined : doctorsEnd);
+  for (const action of ["doctor_schedule_created", "doctor_schedule_status_changed"]) {
+    assert.ok(doctors.includes(action), "missing doctor schedule audit action: " + action);
+  }
+  assert.ok(doctors.includes("WHERE EXISTS (SELECT 1 FROM doctor_schedules"));
+});
