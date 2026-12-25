@@ -30,3 +30,9 @@ test("deployed Worker embeds the current organization UI source", () => {
   const embedded = JSON.parse(worker.slice(start + marker.length, end));
   assert.equal(embedded, orgUi);
 });
+
+test("appointment creation requires an active scheduled doctor and rejects exact-time conflicts", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  assert.match(organization, /SELECT id FROM doctor_schedules WHERE organization_id=\? AND doctor_name=\? AND active=1 LIMIT 1/);
+  assert.match(organization, /SELECT id FROM doctor_appointments WHERE organization_id=\? AND doctor_name=\? AND scheduled_at=\? AND status IN \('pending','confirmed'\) LIMIT 1/);
+});
