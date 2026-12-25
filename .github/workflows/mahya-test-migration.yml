@@ -129,7 +129,15 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0008_mahya_encrypt_chat_memory.sql --config=wrangler.migration.jsonc
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS old_column FROM pragma_table_info('org_chat_messages') WHERE name='content';" --config=wrangler.migration.jsonc)"
+          if printf '%s' "$result" | jq -e '.. | objects | select(has("old_column")) | .old_column == 1' >/dev/null; then
+            npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0008_mahya_encrypt_chat_memory.sql --config=wrangler.migration.jsonc
+          else
+            echo "Encrypted chat columns already exist; migration 0008 skipped."
+          fi
 
       - name: Verify encrypted chat memory columns
         env:

@@ -491,3 +491,15 @@ test("AI chat keeps a durable transcript and periodically refreshes a bounded me
   assert.match(organization, /summary_message_count/);
   assert.match(organization, /خلاصه فشرده و دقیق حافظه این گفتگو/);
 });
+
+test("organization AI chat stores encrypted content and encrypted rolling summaries", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../migrations/0008_mahya_encrypt_chat_memory.sql", import.meta.url), "utf8");
+  assert.match(organization, /encryptPatientPayload\(\{content:message\}/);
+  assert.match(organization, /decryptPatientPayload\(row\.content_ciphertext/);
+  assert.match(organization, /encryptPatientPayload\(\{summary\}/);
+  assert.match(organization, /memory_summary_ciphertext/);
+  assert.match(migration, /RENAME COLUMN content TO content_ciphertext/);
+  assert.match(migration, /RENAME COLUMN memory_summary TO memory_summary_ciphertext/);
+  assert.match(organization, /const history=fullHistory\.slice\(-12\)/);
+});

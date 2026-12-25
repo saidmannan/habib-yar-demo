@@ -185,7 +185,7 @@ export async function handleOrganizationRequest(request,env){
   }
   if(path==="/api/org/chat/send"&&method==="POST"){
    const b=await bodyJson(request),message=typeof b.message==="string"?b.message.trim():"";
-   if(!message||message.length>4000)return fail("پیام باید بین ۱ تا ۴۰۰۰ حرف باشد.");
+   if(!message||message.length>2500)return fail("پیام باید بین ۱ تا ۲۵۰۰ حرف باشد.");
    let conversationId=typeof b.conversationId==="string"?b.conversationId:"";
    if(conversationId&&!/^[a-f0-9]{32}$/i.test(conversationId))return fail("شناسه گفتگو معتبر نیست.");
    let conversation;
@@ -199,7 +199,8 @@ export async function handleOrganizationRequest(request,env){
    }
    if(!env.AI)return fail("موتور هوش مصنوعی هنوز فعال نیست.",503);
    const recent=await db.prepare("SELECT role,content FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=? ORDER BY created_at DESC,id DESC LIMIT 24").bind(conversationId,session.organization_id,session.user_id).all();
-   const history=(recent.results||[]).reverse().map(m=>({role:m.role,content:String(m.content).slice(0,3500)}));
+   const fullHistory=(recent.results||[]).reverse().map(m=>({role:m.role,content:String(m.content).slice(0,2500)}));
+   const history=fullHistory.slice(-12).map(m=>({role:m.role,content:m.content.slice(0,1800)}));
    if(!env.PATIENT_DATA_ENCRYPTION_KEY)return fail("کلید رمزگذاری حافظه گفتگو تنظیم نشده است.",503);
    let memorySummary="";
    if(conversation.memory_summary_ciphertext){
@@ -213,9 +214,9 @@ export async function handleOrganizationRequest(request,env){
    const answer=result?.response||result?.result?.response||result?.choices?.[0]?.message?.content;
    if(!answer)return fail("پاسخی از هوش مصنوعی دریافت نشد؛ پیام ذخیره نشد. لطفاً دوباره تلاش کنید.",502);
    const now=Date.now(),userMessageId=randomHex(16),assistantMessageId=randomHex(16);
-   const title=conversation.title==="گفتگوی تازه"?message.slice(0,64):conversation.title;
+   const title=conversation.title==="گفتگوی تازه"?"گفتگو — "+new Date(now).toISOString().slice(0,10):conversation.title;
    const userCipher=await encryptPatientPayload({content:message},env,{organizationId:session.organization_id,recordId:userMessageId,purpose:"org_ai_chat_message"});
-   const assistantCipher=await encryptPatientPayload({content:String(answer).slice(0,6000)},env,{organizationId:session.organization_id,recordId:assistantMessageId,purpose:"org_ai_chat_message"});
+   const assistantCipher=await encryptPatientPayload({content:String(answer).slice(0,2000)},env,{organizationId:session.organization_id,recordId:assistantMessageId,purpose:"org_ai_chat_message"});
    const writes=[
     db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content_ciphertext,created_at) VALUES (?,?,?,?, 'user',?,?)").bind(userMessageId,conversationId,session.organization_id,session.user_id,userCipher,now),
     db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content_ciphertext,created_at) VALUES (?,?,?,?, 'assistant',?,?)").bind(assistantMessageId,conversationId,session.organization_id,session.user_id,assistantCipher,now+1),
@@ -225,8 +226,8 @@ export async function handleOrganizationRequest(request,env){
    const total=Number(priorCount?.total||0)+2;
    if(total>=24&&total%24===0){
     try{
-     const sum=await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast",{messages:[{role:"system",content:"خلاصه فشرده و دقیق حافظه این گفتگو را به زبان دری بنویس. تصمیم‌ها، ترجیحات و کارهای باز را نگه‌دار؛ رمزها، اسرار و اطلاعات شناسایی مریضان را حذف کن. حداکثر ۱۲۰۰ حرف."},{role:"user",content:JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:String(answer)}]).slice(-14000)}],max_tokens:450,temperature:0.1});
-     const summary=String(sum?.response||"").slice(0,1200);
+     const sum=await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast",{messages:[{role:"system",content:"خلاصه فشرده و دقیق حافظه این گفتگو را به زبان دری بنویس. تصمیم‌ها، ترجیحات و کارهای باز را نگه‌دار؛ رمزها، اسرار و اطلاعات شناسایی مریضان را حذف کن. حداکثر ۱۲۰۰ حرف."},{role:"user",content:JSON.stringify({previousSummary:memorySummary,recentMessages:[...fullHistory,{role:"user",content:message},{role:"assistant",content:String(answer)}]}).slice(-16000)}],max_tokens:450,temperature:0.1});
+     const summary=String(sum?.response||"").slice(0,1000);
      if(summary){
       const summaryCipher=await encryptPatientPayload({summary},env,{organizationId:session.organization_id,recordId:conversationId,purpose:"org_ai_chat_memory_summary"});
       writes.push(db.prepare("UPDATE org_chat_conversations SET memory_summary_ciphertext=?,summary_message_count=? WHERE id=? AND organization_id=? AND user_id=?").bind(summaryCipher,total,conversationId,session.organization_id,session.user_id));
