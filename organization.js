@@ -24,7 +24,7 @@ async function passwordHash(password,saltHex,iterations=PBKDF2_ITERATIONS){
  return Array.from(new Uint8Array(bits),x=>x.toString(16).padStart(2,"0")).join("");
 }
 function safeEqual(a,b){a=String(a||"");b=String(b||"");let d=a.length^b.length,n=Math.max(a.length,b.length);for(let i=0;i<n;i++)d|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return d===0;}
-function cookieValue(req){const x=(req.headers.get("cookie")||"").split(";").map(v=>v.trim()).find(v=>v.startsWith(COOKIE+"="));return x?decodeURIComponent(x.slice(COOKIE.length+1)):"";}
+function cookieValue(req){const x=(req.headers.get("cookie")||"").split(";").map(v=>v.trim()).find(v=>v.startsWith(COOKIE+"="));if(!x)return "";try{return decodeURIComponent(x.slice(COOKIE.length+1));}catch{return "";}}
 function cookieHeader(value,maxAge=SESSION_SECONDS){return COOKIE+"="+encodeURIComponent(value)+"; Path=/api/org; HttpOnly; Secure; SameSite=Strict; Max-Age="+maxAge;}
 function sameOrigin(req){const origin=req.headers.get("origin");if(!origin)return false;try{return new URL(origin).origin===new URL(req.url).origin;}catch{return false;}}
 async function bodyJson(req){if(!req.headers.get("content-type")?.includes("application/json"))throw new Error("نوع درخواست معتبر نیست.");return await req.json();}
@@ -616,7 +616,7 @@ export async function handleOrganizationRequest(request,env){
    if(path==="/api/org/appointments"&&method==="POST"){
     if(session.role!=="department_manager"||!managerAllowed)return fail("فقط پذیرش یا مدیر داکتران می‌تواند نوبت ثبت کند.",403);
     const b=await bodyJson(request),patientNumber=String(b.patientNumber||"").trim(),doctorName=String(b.doctorName||"").trim(),scheduledAt=Date.parse(b.scheduledAt);
-    if(!validText(patientNumber,2,40)||!validText(doctorName,2,120)||!Number.isFinite(scheduledAt)||scheduledAt<Date.now()-60000)return fail("شماره پرونده، نام داکتر و زمان آینده را درست وارد کنید.");
+    if(!validText(patientNumber,2,40)||!validText(doctorName,2,120)||!Number.isFinite(scheduledAt)||scheduledAt<Date.now()-60000||scheduledAt%60000!==0)return fail("شماره پرونده، نام داکتر و زمان آینده را دقیق تا دقیقه وارد کنید.");
     const localParts=new Intl.DateTimeFormat("en-US",{timeZone:env.ORG_TIME_ZONE||"Asia/Kabul",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(scheduledAt));
     const localPart=key=>localParts.find(part=>part.type===key)?.value||"";
     const weekday={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6}[localPart("weekday")];
@@ -741,5 +741,5 @@ export async function handleOrganizationRequest(request,env){
   }
 
   return fail("مسیر درخواستی سازمانی پیدا نشد.",404);
- }catch(error){return fail("در پردازش درخواست سازمانی خطا رخ داد: "+String(error?.message||error).slice(0,180),500);}
+ }catch(_error){return fail("در پردازش درخواست سازمانی خطای داخلی رخ داد. لطفاً دوباره کوشش کنید.",500);}
 }
