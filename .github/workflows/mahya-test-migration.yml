@@ -91,9 +91,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('login_rate_limits','finance_accounts','finance_entries','inventory_items','inventory_movements','hr_staff_records','organization_operation_records','pharmacy_items','pharmacy_movements','doctor_schedules','ward_beds');" --config=wrangler.migration.jsonc)"
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('login_rate_limits','finance_accounts','finance_entries','inventory_items','inventory_movements','hr_staff_records','organization_operation_records','pharmacy_items','pharmacy_movements','doctor_schedules','doctor_appointments','ward_beds');" --config=wrangler.migration.jsonc)"
           printf '%s\\n' "$result"
-          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 11' >/dev/null
+          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 12' >/dev/null
 
       - name: Verify all six MAHYA workflow tables
         env:
