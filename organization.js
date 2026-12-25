@@ -90,8 +90,8 @@ export async function handleOrganizationRequest(request,env){
    if(!org||org.status!=="active")return fail("وضعیت سازمان اجازه راه‌اندازی نمی‌دهد.",403);
    const statements=DEPARTMENTS.map(([code,name])=>db.prepare("INSERT INTO departments (id,organization_id,code,name,active) VALUES (?,?,?,?,1) ON CONFLICT(organization_id,code) DO NOTHING").bind(env.ORG_ID+":"+code,env.ORG_ID,code,name));
    statements.push(db.prepare("INSERT INTO users (id,organization_id,username,display_name,role,department_id,password_hash,password_salt,password_iterations,active,must_change_password,created_at,updated_at) VALUES (?,?,?,?, 'owner',NULL,?,?,?,1,0,?,?)").bind(userId,env.ORG_ID,b.username.trim().toLowerCase(),b.displayName.trim(),hash,salt,PBKDF2_ITERATIONS,now,now));
+   statements.push(db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,created_at) SELECT ?,?,?,'user',?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND organization_id=?)").bind(env.ORG_ID,userId,"bootstrap_owner_created",userId,now,userId,env.ORG_ID));
    await db.batch(statements);
-   await audit(db,env.ORG_ID,userId,"bootstrap_owner_created","user",userId);
    return json({ok:true,message:"حساب مالک ساخته شد. اکنون از مسیر ورود سازمانی وارد شوید."},201);
   }
   if(path==="/api/org/login"&&method==="POST"){
@@ -107,9 +107,12 @@ export async function handleOrganizationRequest(request,env){
    if(!safeEqual(candidate,u.password_hash)){await recordLoginFailure(db,rateKeys,loginNow);return fail("شناسه یا رمز عبور نادرست است.",401);}
    await clearLoginFailures(db,rateKeys);
    const token=randomHex(32),now=Date.now(),expires=now+SESSION_SECONDS*1000;
-   await db.prepare("INSERT INTO management_sessions (id_hash,user_id,organization_id,created_at,expires_at,user_agent) VALUES (?,?,?,?,?,?)").bind(await sha256(token),u.id,u.organization_id,now,expires,(request.headers.get("user-agent")||"").slice(0,300)).run();
-   await db.prepare("UPDATE users SET last_login_at=? WHERE id=?").bind(now,u.id).run();
-   await audit(db,u.organization_id,u.id,"login","session",null);
+   const tokenHash=await sha256(token);
+   await db.batch([
+    db.prepare("INSERT INTO management_sessions (id_hash,user_id,organization_id,created_at,expires_at,user_agent) VALUES (?,?,?,?,?,?)").bind(tokenHash,u.id,u.organization_id,now,expires,(request.headers.get("user-agent")||"").slice(0,300)),
+    db.prepare("UPDATE users SET last_login_at=? WHERE id=?").bind(now,u.id),
+    db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,created_at) SELECT ?,?,?,'session',? WHERE EXISTS (SELECT 1 FROM management_sessions WHERE id_hash=? AND user_id=? AND organization_id=?)").bind(u.organization_id,u.id,"login",now,tokenHash,u.id,u.organization_id)
+   ]);
    return json({ok:true},200,{"set-cookie":cookieHeader(token)});
   }
   if(path==="/api/org/session"&&method==="GET"){
