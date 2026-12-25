@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { handlePatientApi } from "../mahya-patient-api.js";
 
 const patientApi = readFileSync(new URL("../mahya-patient-api.js", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
@@ -35,4 +36,44 @@ test("appointment creation requires an active scheduled doctor and rejects exact
   const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
   assert.match(organization, /SELECT id FROM doctor_schedules WHERE organization_id=\? AND doctor_name=\? AND active=1 LIMIT 1/);
   assert.match(organization, /SELECT id FROM doctor_appointments WHERE organization_id=\? AND doctor_name=\? AND scheduled_at=\? AND status IN \('pending','confirmed'\) LIMIT 1/);
+});
+
+test("patient API denies general-manager clinical reads and owner clinical writes", async () => {
+  const db = {
+    prepare() {
+      return {
+        bind() {
+          return { first: async () => ({ code: "doctors" }) };
+        }
+      };
+    }
+  };
+  const helpers = {
+    db,
+    json: (data, status = 200) => new Response(JSON.stringify(data), { status }),
+    fail: (message, status = 400) => new Response(JSON.stringify({ error: message }), { status }),
+    bodyJson: async () => ({ type: "clinical_note", payload: { note: "test" } }),
+    validText: value => typeof value === "string" && value.trim().length > 0,
+    randomHex: () => "a".repeat(32),
+    audit: async () => {}
+  };
+  const base = { organization_id: "org", user_id: "user", department_id: "org:doctors" };
+
+  const generalManager = await handlePatientApi(
+    new Request("https://example.test/api/org/patients/" + "b".repeat(32)),
+    { ORG_DB: db }, { ...base, role: "general_manager" }, helpers
+  );
+  assert.equal(generalManager.status, 403);
+
+  const generalManagerRecords = await handlePatientApi(
+    new Request("https://example.test/api/org/encounters/" + "c".repeat(32) + "/records"),
+    { ORG_DB: db }, { ...base, role: "general_manager" }, helpers
+  );
+  assert.equal(generalManagerRecords.status, 403);
+
+  const ownerWrite = await handlePatientApi(
+    new Request("https://example.test/api/org/encounters/" + "d".repeat(32) + "/records", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+    { ORG_DB: db }, { ...base, role: "owner", department_id: null }, helpers
+  );
+  assert.equal(ownerWrite.status, 403);
 });
