@@ -1,63 +1,68 @@
 # MAHYA patient-data security gate
 
-## Status
+## وضعیت
 
-The organization schema migrations have been applied to the dedicated test D1 database. The patient API and encryption implementation currently live on `feature/organization-accounts-rbac`; they are not a declaration that the system is ready for real patient information.
+Migrationهای 0001 تا 0005 روی دیتابیس آزمایشی مستقل اعمال شده‌اند. API پرونده‌ها، رمزنگاری و کنترل دسترسی در شاخهٔ `feature/organization-accounts-rbac` پیاده‌سازی شده‌اند؛ این موضوع به معنی آمادگی برای معلومات واقعی مریضان نیست.
 
-**Never enter real patient information until all items in the release gate below are completed and independently tested.** The public demo and production worker must not receive the test bootstrap secret, test encryption key, or test patient data.
+**تا تکمیل تمام موارد این سند و بازبینی مستقل، معلومات واقعی مریضان را وارد نکنید.** Worker عمومی و Production نباید از Secretها، کلید رمزنگاری یا دیتای آزمایشی استفاده کنند.
 
-## Application-layer encryption
+## رمزنگاری داده‌ها
 
-- `mahya-crypto.js` encrypts patient identity, encounter complaints, clinical records, and sensitive timeline payloads with AES-256-GCM.
-- Each encryption uses a fresh 96-bit random IV and a 128-bit authentication tag.
-- Authenticated additional data binds ciphertext to the organization ID, record ID, payload purpose, and key version. Copying ciphertext to another tenant or record causes decryption to fail.
-- Plaintext is not written to D1 by the patient API. The API fails closed when its key is absent.
-- Payloads are limited to 64 KiB per encrypted field.
-- The key is never stored in D1 or in source control.
+- `mahya-crypto.js` معلومات هویتی مریض، شکایت مراجعه، یادداشت‌های بالینی و payloadهای حساس را با AES-256-GCM رمزگذاری می‌کند.
+- برای هر رمزگذاری IV تصادفی ۹۶ بیتی و authentication tag با طول ۱۲۸ بیت استفاده می‌شود.
+- دادهٔ احراز هویت‌شده به سازمان، شناسهٔ رکورد، هدف داده و نسخهٔ کلید وابسته است؛ انتقال ciphertext به سازمان یا رکورد دیگر باید شکست بخورد.
+- API در صورت نبود کلید، عملیات دادهٔ حساس را متوقف می‌کند.
+- اندازهٔ هر فیلد رمزگذاری‌شده محدود است.
+- کلید در D1 یا source control ذخیره نمی‌شود.
 
-## Isolated preview Worker setup
+## جداسازی محیط آزمایشی
 
-Create a separate Worker named `mahya-preview` in the Cloudflare dashboard before running the deployment workflow. This lets the deployment API token be scoped to that single existing Worker with the Workers Editor role, instead of granting broad Workers Admin permission merely to create it. Do not reuse the public `habib-yar-demo` Worker for this preview.
+- Worker آزمایشی: `mahya-preview`
+- پیکربندی: `wrangler.mahya-preview.jsonc`
+- D1 آزمایشی: `habib-yar-org-test`
+- شناسهٔ D1 آزمایشی: `efa70794-0a1a-49cb-b983-63ee47ea1470`
 
-## Required Cloudflare secrets (isolated test Worker only)
+Workflow مهاجرت فقط به شاخهٔ آزمایشی و شناسهٔ ثابت دیتابیس تست محدود شده است. Workflow انتشار Preview نیز فقط `wrangler.mahya-preview.jsonc` را Deploy می‌کند و endpoint سلامت را بررسی می‌نماید. این محدودیت‌ها جایگزین بازبینی تنظیمات Cloudflare و مجوزهای token نیستند.
 
-Before the one-time owner bootstrap, set a strong random Worker secret named `ORG_BOOTSTRAP_SECRET` on the isolated `mahya-preview` Worker. The bootstrap page is `/org-bootstrap`; it is hidden unless that secret exists. After the first owner account is created, keep the bootstrap secret private and do not share it.
+## Secretهای Worker آزمایشی
 
-Set a random 32-byte key as a Worker secret named `PATIENT_DATA_ENCRYPTION_KEY` in the **isolated `mahya-preview` Worker only**. The accepted value is exactly 64 hexadecimal characters (32 bytes). The preview Worker configuration already sets `PATIENT_DATA_KEY_VERSION=1` as a non-secret variable. Do not paste the key into GitHub, chat, source files, or screenshots. Keep a protected offline backup; losing the key makes encrypted records unreadable.
+Secretهای زیر فقط برای Worker آزمایشی تنظیم می‌شوند:
 
-The current implementation supports one active key version. It intentionally refuses to decrypt a record whose key version differs from the configured version. A formal key-rotation and recovery procedure must be implemented and tested before any production deployment.
+- `ORG_BOOTSTRAP_SECRET`: فقط برای راه‌اندازی اولیهٔ حساب مالک.
+- `PATIENT_DATA_ENCRYPTION_KEY`: دقیقاً ۳۲ بایت؛ مقدار هگزادسیمال ۶۴ حرفی.
+- `PATIENT_DATA_KEY_VERSION`: نسخهٔ کلید که در پیکربندی Worker تنظیم می‌شود.
 
-## Patient API routes
+کلید را در GitHub، چت، source code یا screenshot درج نکنید. از آن نسخهٔ پشتیبان امن و آفلاین نگه‌دارید. پیاده‌سازی فعلی فقط یک نسخهٔ فعال کلید را پشتیبانی می‌کند و روش چرخش/بازیابی کلید هنوز باید طراحی و آزمایش شود.
 
-All routes require an authenticated organization session. The owner/general-manager readiness endpoint `GET /api/org/security/health` reports whether the encryption secret is configured without revealing it. Patient-data routes require the secret and fail closed when it is absent:
+## مسیرهای مهم API
 
-- `POST /api/org/patients`: register a patient; restricted to the reception department.
-- `GET /api/org/patients`: list only patients visible to the signed-in department or explicitly granted to that user.
-- `GET /api/org/patients/:patientId`: read patient identity and encounters visible to the department or through a valid grant.
-- `POST /api/org/patients/:patientId/encounters`: create a visit; reception routes it to doctors by default, while doctors can create a visit in their own department.
-- `GET|POST /api/org/encounters/:encounterId/records`: read or create encrypted clinical records, restricted by assigned department and allowed record types.
-- `POST /api/org/encounters/:encounterId/tasks`: doctors can route an encrypted request to laboratory, radiology, pharmacy, or finance.
-- `GET /api/org/tasks`: department managers can view requests addressed to their department.
-- `POST /api/org/tasks/:taskId/status`: the receiving department can accept, start, complete, or reject a request.
-- `POST /api/org/patients/:patientId/grants`: owner-only, reason-required, time-limited exceptional access (maximum 24 hours).
-- `DELETE /api/org/patients/:patientId/grants/:grantId`: owner-only grant revocation.
+تمام مسیرها به نشست معتبر سازمانی نیاز دارند. مسیرهای دادهٔ مریض در نبود کلید رمزگذاری باید fail-closed باشند.
 
-Patient reads, record reads, writes, grants, and revocations write audit entries. Patient lifecycle changes also create timeline events. The database's composite organization foreign keys provide a second tenant-isolation layer.
+- `POST /api/org/patients`: ثبت پرونده؛ محدود به پذیرش.
+- `GET /api/org/patients`: فهرست پرونده‌های قابل مشاهده بر اساس نقش، بخش و مجوز معتبر.
+- `GET /api/org/patients/:patientId`: مشاهدهٔ هویت و مراجعات مجاز.
+- `POST /api/org/patients/:patientId/encounters`: ایجاد مراجعه توسط داکتران یا پذیرش.
+- `GET|POST /api/org/encounters/:encounterId/records`: مشاهده یا ثبت یادداشت بالینی بر اساس بخش و نوع مجاز؛ مالک فقط خواندن دارد.
+- `POST /api/org/encounters/:encounterId/tasks`: ارجاع درخواست توسط بخش داکتران به لابراتوار، رادیولوژی، دواخانه یا مالی.
+- `GET /api/org/tasks`: مشاهدهٔ درخواست‌های رسیده به بخش مدیر واردشده.
+- `POST /api/org/tasks/:taskId/status`: تغییر وضعیت درخواست توسط بخش دریافت‌کننده.
+- `POST /api/org/patients/:patientId/grants`: اعطای دسترسی استثنایی زمان‌دار، حداکثر ۲۴ ساعت، فقط برای مدیر فعال یکی از بخش‌های بالینی مجاز.
+- `DELETE /api/org/patients/:patientId/grants/:grantId`: لغو مجوز دسترسی استثنایی توسط مدیر واجد صلاحیت.
 
-## Release gate before real data
+مالک سازمان دسترسی سراسری فقط‌خواندنی به پرونده‌ها و یادداشت‌های بالینی دارد؛ مدیر عمومی به محتوای بالینی دسترسی ندارد. مجوزهای استثنایی باید فعال، محدود به زمان و ثبت‌شده باشند. خواندن‌ها و تغییرات حساس رویداد حسابرسی ایجاد می‌کنند؛ تغییرات چرخهٔ عمر مریض نیز رویداد Timeline می‌سازند.
 
-1. Configure the test-only encryption secret and confirm missing-key requests return 503.
-2. Run automated encryption and syntax checks.
-3. Add integration tests using synthetic records for tenant isolation, role restrictions, grant expiry/revocation, CSRF/origin checks, and audit completeness.
-4. Complete the user interface and workflow handoffs for reception, doctors, laboratory, radiology, pharmacy, and finance.
-5. Implement key rotation, backup, restore, retention, deletion, and incident-response procedures.
-6. Perform an independent security review and verify production/test bindings are isolated.
-7. Obtain the hospital's written approval and data-handling requirements before any real patient data is entered.
+## موارد اجباری پیش از ورود معلومات واقعی
 
-## Organization account administration
+1. اجرای تست‌های رمزنگاری و دسترسی و افزودن integration tests با داده‌های ساختگی برای جداسازی tenant، نقش‌ها، انقضا/لغو grant، CSRF/Origin و کامل‌بودن audit.
+2. بازبینی تمام endpointهای تغییردهنده و خواندن داده توسط متخصص مستقل امنیت.
+3. تکمیل گردش کار و رابط‌های پذیرش، داکتران، پرستاری، لابراتوار، رادیولوژی، دواخانه و مالی.
+4. طراحی و آزمایش چرخش کلید، پشتیبان‌گیری، بازیابی، نگهداری، حذف و پاسخ به رخداد امنیتی.
+5. بازبینی مستقل تنظیمات KDF. PBKDF2-HMAC-SHA256 فعلاً ۱۰۰٬۰۰۰ دور است؛ این مقدار به دلیل محدودیت WebCrypto محیط Worker انتخاب شده و نباید بدون ارزیابی مستقل برای Production پذیرفته شود.
+6. تعویض تمام Secretهایی که قبلاً افشا شده‌اند و بررسی مجدد bindingها و مجوزهای Cloudflare.
+7. دریافت تأیید کتبی شفاخانه برای الزامات حفظ حریم خصوصی، دسترسی و مدیریت داده‌ها.
 
-The owner can create, disable, and reset general-manager accounts. The owner and general managers can create, disable, reset, and reassign department-manager accounts. Reassignment revokes existing sessions so the user must sign in again under the new department scope.
+## محدودیت‌های شناخته‌شده
 
-## Known limitations
+این نسخه یک هستهٔ آزمایشی است، نه سیستم کامل مدیریت شفاخانه. نسخه‌پیچی و تحویل کنترل‌شدهٔ دوا، اتصال بستر به مراجعه و انتقال مریض، یادداشت‌های نهایی/امضاشده، اسناد ضمیمه، تطبیق مالی، رضایت‌نامه‌ها، جست‌وجوی پیشرفته و تکمیل رابط‌های بخش‌ها هنوز نیاز به کار دارند.
 
-This is an initial backend foundation, not a complete hospital information system. It now includes a basic encrypted interdepartment task queue and a first patient workspace for reception and clinical departments. It does not yet provide prescription approval and controlled pharmacy dispensing, billing/payment reconciliation, attachment storage, signed/finalized notes, patient merge, advanced search, consent handling, or complete department-specific interfaces. The UI and integration tests must be completed before a live pilot.
+**هیچ معلومات واقعی مریضان، کارمندان یا حساب‌های مالی را در Preview یا محیط آزمایشی وارد نکنید.**
