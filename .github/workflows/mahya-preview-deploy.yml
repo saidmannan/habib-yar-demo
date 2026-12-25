@@ -33,3 +33,11 @@ jobs:
           test -n "$CLOUDFLARE_ACCOUNT_ID"
           npx --yes wrangler@4 deploy --dry-run --outdir=/tmp/mahya-preview-build --config=wrangler.mahya-preview.jsonc
           npx --yes wrangler@4 deploy --config=wrangler.mahya-preview.jsonc
+
+      - name: Smoke-test isolated preview health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          response="$(curl --retry 5 --retry-delay 3 --retry-all-errors --fail --silent --show-error https://mahya-preview.s-mannan-q.workers.dev/api/health)"
+          printf '%s\\n' "$response"
+          printf '%s' "$response" | jq -e '.ok == true and .demo == true and .clinic == "شفاخانه بین‌المللی حبیب یار"' >/dev/null
