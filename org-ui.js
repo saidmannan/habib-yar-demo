@@ -9,10 +9,13 @@
     if(!grid)return;
     chatCard=chatCard||document.querySelector("#public-view .chat-card")||document.querySelector(".chat-card");
     if(!chatCard)return;
-    if(!grid.querySelector('[data-module="چت با هوش مصنوعی"]')){
-      const card=document.createElement("button");card.type="button";card.className="org-module";card.dataset.module="چت با هوش مصنوعی";card.dataset.detail="گفتگو با دستیار هوش مصنوعی شفاخانه.";
-      card.innerHTML="<span>✧</span><strong>چت با هوش مصنوعی</strong><small>گفتگو و دریافت راهنمایی هوشمند</small>";
-      grid.prepend(card);
+    const chatModules=[...grid.querySelectorAll('[data-module="چت با هوش مصنوعی"]')];
+    let chatModule=chatModules.shift();
+    chatModules.forEach(card=>card.remove());
+    if(!chatModule){
+      chatModule=document.createElement("button");chatModule.type="button";chatModule.className="org-module";chatModule.dataset.module="چت با هوش مصنوعی";chatModule.dataset.detail="گفتگو با دستیار هوش مصنوعی شفاخانه.";
+      chatModule.innerHTML="<span>✧</span><strong>چت با هوش مصنوعی</strong><small>گفتگو و دریافت راهنمایی هوشمند</small>";
+      grid.prepend(chatModule);
     }
     chatCard.hidden=true;
   }
@@ -178,7 +181,7 @@
     const map={finance:["مالی"],information:["معلومات"],pharmacy:["دواخانه"],logistics:["گدام"],hr:["منابع بشری"],laboratory:["لابراتوار"],radiology:["رادیولوژی"],reception:["پذیرش"],nursing:["پرستاری"],wards:["بسترها"],doctors:["داکتران"],equipment:["تجهیزات"],general_services:["خدمات عمومی"],public_relations:["خدمات و روابط عمومی"]};
     setupChatModule();
     orgView.querySelectorAll(".org-module").forEach(card=>{card.hidden=user.role==="department_manager"&&card.dataset.module!=="چت با هوش مصنوعی"&&!(map[code]||[]).some(k=>(card.dataset.module||"").includes(k));});
-    const detail=$("module-detail");if(detail&&user.role==="department_manager"){detail.querySelector("strong").textContent="بخش اختصاصی شما";detail.querySelector("p").textContent=departmentNames[code]||"بخش تعیین‌شده";}
+    const detail=$("module-detail");if(detail){detail.replaceChildren();detail.hidden=true;}
     if(user.role==="owner"||user.role==="general_manager"){addPanel();loadDepartments().then(loadUsers).catch(e=>{$("org-user-status").textContent=e.message;});}
     else{const p=$("org-user-admin");if(p)p.remove();}
   }
@@ -680,38 +683,71 @@
     await refreshPatients();if(currentUser?.role==="department_manager")await loadTasks();
   }
 
-  function showModule(card){
+  function enterModuleView(){
+    const grid=orgView.querySelector(".org-grid");
+    if(grid)grid.hidden=true;
+    const heading=orgView.querySelector(".org-heading");
+    if(heading)heading.hidden=true;
+    const notice=orgView.querySelector(".org-notice");
+    if(notice)notice.hidden=true;
+    const admin=$("org-user-admin");
+    if(admin)admin.hidden=true;
+    const detail=$("module-detail");
+    if(detail)detail.hidden=false;
+  }
+  function addModuleBackButton(){
+    const detail=$("module-detail");if(!detail)return;
+    if(detail.querySelector(".org-module-back"))return;
+    const back=document.createElement("button");
+    back.type="button";back.className="org-module-back";
+    back.textContent="← بازگشت به صفحه اصلی بخش سازمانی";
+    back.style.cssText="display:block;width:100%;margin:0 0 14px;padding:11px 14px;border:1px solid #cfe0d8;border-radius:10px;background:#f3f8f5;color:#176b58;font:inherit;font-size:12px;font-weight:700;text-align:right;cursor:pointer";
+    back.addEventListener("click",returnToOrganizationHome);
+    detail.prepend(back);
+  }
+  function returnToOrganizationHome(){
+    const detail=$("module-detail");if(detail){detail.replaceChildren();detail.hidden=true;}
+    const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=false;
+    const heading=orgView.querySelector(".org-heading");if(heading)heading.hidden=false;
+    const notice=orgView.querySelector(".org-notice");if(notice)notice.hidden=false;
+    const admin=$("org-user-admin");if(admin)admin.hidden=false;
+    if(chatCard)chatCard.hidden=true;
+    orgView.querySelectorAll(".org-module").forEach(item=>item.classList.remove("selected"));
+  }
+  async function showModule(card){
     if(currentUser?.role==="department_manager"&&card.hidden)return;
     const detail=$("module-detail");if(!detail)return;
+    enterModuleView();
     if((card.dataset.module||"")==="چت با هوش مصنوعی"){
       setupChatModule();detail.replaceChildren();
       const heading=document.createElement("strong");heading.textContent="چت با هوش مصنوعی";
       const intro=document.createElement("p");intro.textContent="برای گفتگو با دستیار هوشمند پیام خود را بنویسید.";
-      detail.append(heading,intro);if(chatCard){chatCard.hidden=false;detail.append(chatCard);}return;
+      detail.append(heading,intro);if(chatCard){chatCard.hidden=false;detail.append(chatCard);}
+      addModuleBackButton();return;
     }
     if(chatCard)chatCard.hidden=true;
-    if((card.dataset.module||"").includes("گدام")){openInventory();return;}
+    if((card.dataset.module||"").includes("گدام")){await openInventory();addModuleBackButton();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
-    if(currentUser?.role==="general_manager"&&(card.dataset.module||"").includes("پذیرش")){openAppointmentsWorkspace();return;}
+    if(currentUser?.role==="general_manager"&&(card.dataset.module||"").includes("پذیرش")){await openAppointmentsWorkspace();addModuleBackButton();return;}
     if(currentUser?.role==="owner"){
       const moduleName=card.dataset.module||"";
-      if(moduleName.includes("پذیرش")){openPatientWorkspace("reception");return;}
-      if(moduleName.includes("پرستاری")){openPatientWorkspace("nursing");return;}
-      if(moduleName.includes("لابراتوار")){openPatientWorkspace("laboratory");return;}
-      if(moduleName.includes("رادیولوژی")){openPatientWorkspace("radiology");return;}
+      if(moduleName.includes("پذیرش")){await openPatientWorkspace("reception");addModuleBackButton();return;}
+      if(moduleName.includes("پرستاری")){await openPatientWorkspace("nursing");addModuleBackButton();return;}
+      if(moduleName.includes("لابراتوار")){await openPatientWorkspace("laboratory");addModuleBackButton();return;}
+      if(moduleName.includes("رادیولوژی")){await openPatientWorkspace("radiology");addModuleBackButton();return;}
     }
-if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
-    if(code==="wards"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("بسترها"))){openBedsWorkspace();return;}
-    if(code==="pharmacy"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("دواخانه"))){openPharmacyWorkspace();return;}
-    if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){openDoctorSchedule();return;}
-    if(code==="hr"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("منابع بشری"))){openHrWorkspace();return;}
-    if(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مدیریت عمومی")){openReportsWorkspace();return;}
+    if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){await openFinanceWorkspace();addModuleBackButton();return;}
+    if(code==="wards"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("بسترها"))){await openBedsWorkspace();addModuleBackButton();return;}
+    if(code==="pharmacy"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("دواخانه"))){await openPharmacyWorkspace();addModuleBackButton();return;}
+    if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){await openDoctorSchedule();addModuleBackButton();return;}
+    if(code==="hr"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("منابع بشری"))){await openHrWorkspace();addModuleBackButton();return;}
+    if(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مدیریت عمومی")){await openReportsWorkspace();addModuleBackButton();return;}
     const operationMap=[["information","معلومات"],["wards","بسترها"],["equipment","تجهیزات"],["general_services","خدمات عمومی"],["public_relations","روابط عمومی"]];
     const operation=operationMap.find(([key,label])=>code===key||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes(label)));
-    if(operation){openOperationsWorkspace(operation[0],card.dataset.module||departmentNames[operation[0]]);return;}if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){openPatientWorkspace(code);return;}
-    detail.replaceChildren();const heading=document.createElement("strong"),paragraph=document.createElement("p");heading.textContent=card.dataset.module||"بخش انتخاب‌شده";paragraph.textContent=card.dataset.detail||"برای این بخش توضیحات بیشتری ثبت نشده است.";detail.append(heading,paragraph);
+    if(operation){await openOperationsWorkspace(operation[0],card.dataset.module||departmentNames[operation[0]]);addModuleBackButton();return;}
+    if(["reception","doctors","nursing","laboratory","radiology","pharmacy"].includes(code)){await openPatientWorkspace(code);addModuleBackButton();return;}
+    detail.replaceChildren();const heading=document.createElement("strong"),paragraph=document.createElement("p");heading.textContent=card.dataset.module||"بخش انتخاب‌شده";paragraph.textContent=card.dataset.detail||"برای این بخش توضیحات بیشتری ثبت نشده است.";detail.append(heading,paragraph);addModuleBackButton();
   }
-
   async function refresh(){
     try{const data=await api("/api/org/session");if(!data.authenticated)return false;currentUser=data.user;orgView.hidden=false;$("public-view").hidden=true;loginPanel.hidden=true;applyRole(currentUser);return true;}
     catch(_){return false;}
@@ -732,7 +768,7 @@ if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.mo
       }else loginMessage.textContent=e.message;
     }finally{loginButton.disabled=false;}
   },true);
-  document.addEventListener("click",event=>{const card=event.target.closest("#organization-view .org-module");if(!card)return;orgView.querySelectorAll(".org-module").forEach(item=>item.classList.toggle("selected",item===card));showModule(card);});
+  document.addEventListener("click",event=>{const card=event.target.closest("#organization-view .org-module");if(!card)return;orgView.querySelectorAll(".org-module").forEach(item=>item.classList.toggle("selected",item===card));showModule(card).catch(error=>{const detail=$("module-detail");if(detail){detail.replaceChildren();const message=document.createElement("p");message.textContent=error.message||"بازکردن این بخش با مشکل روبه‌رو شد.";detail.append(message);addModuleBackButton();}});});
   const logout=$("org-logout");
   if(logout)logout.addEventListener("click",async event=>{
     event.preventDefault();event.stopImmediatePropagation();
