@@ -655,7 +655,7 @@ export async function handleOrganizationRequest(request,env){
    try{
     const statements=[db.prepare("INSERT INTO inventory_items (id,organization_id,department_id,sku,name,unit,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,logisticsId,validText(b.sku,1,50)?b.sku.trim():null,b.name.trim(),b.unit.trim(),quantity,minimum,session.user_id,now,now)];
     if(quantity>0)statements.push(db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now));
-    statements.push(db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'inventory_item',?,?,?,?,? WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"inventory_item_created",id,logisticsId,JSON.stringify({name:b.name.trim()}),now,id,session.organization_id));
+    statements.push(db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'inventory_item',?,?,?,? WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"inventory_item_created",id,logisticsId,JSON.stringify({name:b.name.trim()}),now,id,session.organization_id));
     await db.batch(statements);
    }catch(e){if(String(e).includes("UNIQUE"))return fail("این کود قبلاً ثبت شده است.",409);throw e;}
    return json({ok:true,id},201);
