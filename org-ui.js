@@ -712,12 +712,16 @@
     detail.prepend(back);
   }
   function returnToOrganizationHome(){
-    const detail=$("module-detail");if(detail){detail.replaceChildren();detail.hidden=true;}
+    const detail=$("module-detail");
+    if(chatCard&&chatCardHomeParent){
+      chatCardHomeParent.insertBefore(chatCard,chatCardHomeNext&&chatCardHomeNext.parentNode===chatCardHomeParent?chatCardHomeNext:null);
+      hideChatCard();
+    }
+    if(detail){detail.replaceChildren();detail.hidden=true;}
     const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=false;
     const heading=orgView.querySelector(".org-heading");if(heading)heading.hidden=false;
     const notice=orgView.querySelector(".org-notice");if(notice)notice.hidden=false;
     const admin=$("org-user-admin");if(admin)admin.hidden=false;
-    if(chatCard)hideChatCard();
     orgView.querySelectorAll(".org-module").forEach(item=>item.classList.remove("selected"));
   }
   async function showModule(card){
