@@ -12,7 +12,7 @@ const DEPARTMENTS = [
   ["general_services","خدمات عمومی"],["public_relations","روابط عمومی"]
 ];
 const json = (data,status=200,headers={}) => new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
-const fail = (message,status=400) => json({error:message},status);
+const fail = (message,status=400,headers={}) => json({error:message},status,headers);
 const randomHex = (n=32) => { const b=new Uint8Array(n); crypto.getRandomValues(b); return Array.from(b,x=>x.toString(16).padStart(2,"0")).join(""); };
 const bytes = s => new TextEncoder().encode(s);
 async function sha256(s){const h=await crypto.subtle.digest("SHA-256",bytes(s));return Array.from(new Uint8Array(h),x=>x.toString(16).padStart(2,"0")).join("");}
