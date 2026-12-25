@@ -595,6 +595,7 @@
     const detail=$("module-detail");if(!detail)return;
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
+    if(currentUser?.role==="general_manager"&&(card.dataset.module||"").includes("پذیرش")){openAppointmentsWorkspace();return;}
     if(currentUser?.role==="owner"){
       const moduleName=card.dataset.module||"";
       if(moduleName.includes("پذیرش")){openPatientWorkspace("reception");return;}
