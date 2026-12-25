@@ -183,13 +183,13 @@ test("financial, stock, and appointment mutations commit their audit records ato
   for (const route of ['finance_account_created','finance_income_recorded','finance_expense_recorded','finance_invoice_created']) {
     assert.ok(finance.includes(route), 'missing atomic audit action: ' + route);
   }
-  assert.match(finance, /INSERT INTO finance_accounts[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \\(SELECT 1 FROM finance_accounts/);
-  assert.match(finance, /INSERT INTO finance_entries[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \\(SELECT 1 FROM finance_entries/);
-  assert.match(finance, /INSERT INTO finance_invoices[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \\(SELECT 1 FROM finance_invoices/);
+  assert.match(finance, /INSERT INTO finance_accounts[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM finance_accounts/);
+  assert.match(finance, /INSERT INTO finance_entries[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM finance_entries/);
+  assert.match(finance, /INSERT INTO finance_invoices[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM finance_invoices/);
 
-  assert.match(pharmacy, /INSERT INTO pharmacy_items[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \\(SELECT 1 FROM pharmacy_items/);
+  assert.match(pharmacy, /INSERT INTO pharmacy_items[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM pharmacy_items/);
   const inventoryCreateStart = organization.indexOf('if(path==="/api/org/inventory"&&(method==="GET"||method==="POST"))');
   const inventoryCreateEnd = organization.indexOf('if(path==="/api/org/inventory/movements"&&method==="POST")', inventoryCreateStart);
   const inventoryCreate = organization.slice(inventoryCreateStart, inventoryCreateEnd);
-  assert.match(inventoryCreate, /INSERT INTO inventory_items[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \\(SELECT 1 FROM inventory_items/);
+  assert.match(inventoryCreate, /INSERT INTO inventory_items[\s\S]*?INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM inventory_items/);
 });
