@@ -699,7 +699,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE TABLE IF NOT EXISTS inventory_movements (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, item_id TEXT NOT NULL, movement_type TEXT NOT NULL, quantity REAL NOT NULL, note TEXT, actor_user_id TEXT, created_at INTEGER NOT NULL)").run();
    if(method==="GET"){
     const rows=await db.prepare("SELECT id,sku,name,unit,quantity,min_quantity,active,updated_at FROM inventory_items WHERE organization_id=? AND department_id=? ORDER BY name").bind(session.organization_id,logisticsId).all();
-    const movements=await db.prepare("SELECT m.id,m.movement_type,m.quantity,m.note,m.created_at,i.name AS item_name FROM inventory_movements m JOIN inventory_items i ON i.id=m.item_id WHERE m.organization_id=? ORDER BY m.created_at DESC LIMIT 30").bind(session.organization_id).all();
+    const movements=await db.prepare("SELECT m.id,m.movement_type,m.quantity,m.note,m.created_at,i.name AS item_name FROM inventory_movements m JOIN inventory_items i ON i.id=m.item_id AND i.organization_id=m.organization_id WHERE m.organization_id=? ORDER BY m.created_at DESC LIMIT 30").bind(session.organization_id).all();
     await audit(db,session.organization_id,session.user_id,"inventory_read","inventory_item",null,session.department_id,{count:(rows.results||[]).length});
     return json({items:rows.results||[],movements:movements.results||[]});
    }
