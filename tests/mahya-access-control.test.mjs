@@ -541,3 +541,23 @@ test("appointment UI selects an accessible patient record and provides an explic
   assert.match(orgUi, /شماره پرونده خودکار انتخاب می‌شود/);
   assert.match(orgUi, /بازگشت به بخش قبلی/);
 });
+
+\ntest("patient search is tenant-scoped and uses keyed HMAC blind indexes", () => {
+  assert.match(patientApi, /patient_search_index/);
+  assert.match(patientApi, /patientSearchHash/);
+  assert.match(patientApi, /HMAC/);
+  assert.match(patientApi, /path===\"\/api\/org\/patients\/search\"/);
+  assert.match(patientApi, /HAVING COUNT\(DISTINCT si\.token_hash\)=\?/);
+  assert.match(patientApi, /LIMIT 20/);
+});
+\ntest("new patients and reception intakes write blind search indexes atomically", () => {
+  assert.match(patientApi, /patientSearchStatements\(db,env,session,patientId,identity,patientNumber\)/);
+  assert.match(patientApi, /patientSearchStatements\(db,env,session,id,identity,patientNumber\)/);
+  assert.match(patientApi, /\.\.\.searchIndexStatements/);
+});
+\ntest("appointment UI searches and selects a patient and can register a new one", () => {
+  assert.match(orgUi, /\/api\/org\/patients\/search\?q=/);
+  assert.match(orgUi, /ثبت مریض جدید/);
+  assert.match(orgUi, /\/api\/org\/reception\/intakes/);
+  assert.match(orgUi, /selectedPatientNumber/);
+});

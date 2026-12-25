@@ -44,6 +44,7 @@ jobs:
           test -f migrations/0006_habibyar_demo_dataset.sql
           test -f migrations/0007_mahya_chat_memory.sql
           test -f migrations/0008_mahya_encrypt_chat_memory.sql
+          test -f migrations/0009_mahya_patient_search_index.sql
 
       - name: Create an explicit test-only Wrangler config
         shell: bash
@@ -151,6 +152,24 @@ jobs:
           result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT (SELECT COUNT(*) FROM pragma_table_info('org_chat_messages') WHERE name='content_ciphertext') AS message_cipher, (SELECT COUNT(*) FROM pragma_table_info('org_chat_conversations') WHERE name='memory_summary_ciphertext') AS summary_cipher;" --config=wrangler.migration.jsonc)"
           printf '%s\\n' "$result"
           printf '%s' "$result" | jq -e '.. | objects | select(has("message_cipher")) | .message_cipher == 1 and .summary_cipher == 1' >/dev/null
+
+
+      - name: Apply migration 0009 - keyed patient search index
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0009_mahya_patient_search_index.sql --config=wrangler.migration.jsonc
+
+      - name: Verify patient search index
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name='patient_search_index';" --config=wrangler.migration.jsonc)"
+          printf '%s\\n' "$result"
+          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 1' >/dev/null
 
       - name: Verify fictional Habibyar service and operational demo data
         env:

@@ -394,30 +394,27 @@
     detail.append(back,title,intro,status);
     if(currentUser?.role==="department_manager"){
       const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
-      const patientLabel=document.createElement("label");patientLabel.textContent="انتخاب مریض و شماره پرونده *";patientLabel.style.cssText="font-size:11px;font-weight:600";
-      const patient=document.createElement("select");patient.required=true;patient.style.cssText="width:100%;min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
-      const loading=document.createElement("option");loading.value="";loading.textContent="در حال دریافت فهرست پرونده‌ها…";patient.append(loading);
-      patientLabel.append(patient);
-      const patientNumberHint=document.createElement("small");patientNumberHint.textContent="پس از انتخاب نام، شماره پرونده خودکار انتخاب می‌شود.";
+      const patientLabel=document.createElement("label");patientLabel.textContent="جست‌وجوی مریض (نام، شماره تماس یا شماره پرونده) *";patientLabel.style.cssText="font-size:11px;font-weight:600";
+      const patient=document.createElement("input");patient.type="search";patient.placeholder="حداقل دو حرف یا رقم بنویسید…";patient.style.cssText="width:100%;padding:10px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";patientLabel.append(patient);
+      const results=document.createElement("div");results.style.cssText="display:grid;gap:5px;max-height:180px;overflow:auto";
+      const patientNumberHint=document.createElement("small");patientNumberHint.textContent="هنوز مریضی انتخاب نشده است.";let selectedPatientNumber="",searchTimer=null;
+      const choosePatient=p=>{selectedPatientNumber=p.patientNumber;patient.value=p.fullName||p.patientNumber;patientNumberHint.textContent="پرونده انتخاب‌شده: "+p.patientNumber;results.replaceChildren();};
+      patient.addEventListener("input",()=>{selectedPatientNumber="";clearTimeout(searchTimer);const q=patient.value.trim();results.replaceChildren();if(q.length<2){patientNumberHint.textContent="برای جست‌وجو حداقل دو حرف یا رقم بنویسید.";return;}patientNumberHint.textContent="در حال جست‌وجو…";searchTimer=setTimeout(async()=>{try{const data=await api("/api/org/patients/search?q="+encodeURIComponent(q));results.replaceChildren();if(!(data.patients||[]).length){patientNumberHint.textContent="مریض پیدا نشد؛ اگر پرونده ندارد، ثبت مریض جدید را بزنید.";return;}data.patients.forEach(p=>{const option=document.createElement("button");option.type="button";option.textContent=(p.fullName||"بدون نام")+" — "+p.patientNumber;option.style.cssText="text-align:right;border:1px solid #dce8e4;border-radius:7px;padding:9px;background:white;color:#24483e;font:inherit;font-size:11px";option.addEventListener("click",()=>choosePatient(p));results.append(option);});patientNumberHint.textContent=data.patients.length+" نتیجه؛ مریض درست را انتخاب کنید.";}catch(e){patientNumberHint.textContent=e.message;}},300);});
+      form.append(patientLabel,results,patientNumberHint);
+      if((currentUser?.departmentId||"").split(":").pop()==="reception"){
+        const toggle=document.createElement("button");toggle.type="button";toggle.textContent="+ ثبت مریض جدید";toggle.style.cssText="justify-self:start;border:1px solid #18785f;border-radius:8px;padding:8px 10px;background:#eef8f3;color:#17644f;font:inherit;font-size:11px";
+        const panel=document.createElement("div");panel.hidden=true;panel.style.cssText="display:grid;gap:7px;border:1px solid #dce8e4;border-radius:9px;padding:10px";
+        const name=document.createElement("input");name.placeholder="نام کامل مریض *";name.style.cssText=patient.style.cssText;
+        const phone=document.createElement("input");phone.placeholder="شماره تماس (اختیاری)";phone.inputMode="tel";phone.style.cssText=patient.style.cssText;
+        const complaint=document.createElement("textarea");complaint.placeholder="علت مراجعه مریض *";complaint.rows=2;complaint.style.cssText=patient.style.cssText;
+        const create=document.createElement("button");create.type="button";create.textContent="ثبت مریض و ساخت شماره پرونده";create.style.cssText="border:0;border-radius:8px;padding:9px;background:#526b63;color:white;font:inherit;font-size:11px";
+        const createStatus=document.createElement("small");createStatus.setAttribute("role","status");panel.append(name,phone,complaint,create,createStatus);toggle.addEventListener("click",()=>{panel.hidden=!panel.hidden;});
+        create.addEventListener("click",async()=>{if(!name.value.trim()||complaint.value.trim().length<3){createStatus.textContent="نام مریض و علت مراجعه را تکمیل کنید.";return;}create.disabled=true;try{const made=await api("/api/org/reception/intakes",{method:"POST",body:JSON.stringify({fullName:name.value.trim(),phone:phone.value.trim(),chiefComplaint:complaint.value.trim(),urgency:"routine"})});choosePatient({patientNumber:made.patientNumber,fullName:name.value.trim()});createStatus.textContent="پرونده ساخته شد: "+made.patientNumber+"؛ اکنون تاریخ و داکتر را تعیین کنید.";panel.hidden=true;}catch(e){createStatus.textContent=e.message;}finally{create.disabled=false;}});form.append(toggle,panel);
+      }
       const doctor=document.createElement("input");doctor.placeholder="نام داکتر";doctor.required=true;doctor.style.cssText="width:100%;min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
       const date=document.createElement("input");date.type="datetime-local";date.required=true;date.style.cssText=doctor.style.cssText;
-      const save=document.createElement("button");save.type="submit";save.textContent="ثبت نوبت";save.style.cssText="border:0;border-radius:8px;padding:10px;background:#18785f;color:white;font:inherit";
-      form.append(patientLabel,patientNumberHint,doctor,date,save);detail.append(form);
-      const loadPatients=async()=>{
-        try{
-          const data=await api("/api/org/patients");patient.replaceChildren();
-          const choose=document.createElement("option");choose.value="";choose.textContent="نام مریض را انتخاب کنید";patient.append(choose);
-          (data.patients||[]).forEach(p=>{
-            const option=document.createElement("option");option.value=p.patientNumber;
-            option.textContent=(p.fullName||"بدون نام")+" — "+p.patientNumber;patient.append(option);
-          });
-          if(!(data.patients||[]).length){const empty=document.createElement("option");empty.value="";empty.textContent="پرونده قابل انتخاب وجود ندارد";patient.append(empty);}
-          patientNumberHint.textContent=(data.patients||[]).length?"شماره پرونده انتخاب‌شده: "+(patient.value||"هنوز انتخاب نشده"):"ابتدا مریض را در بخش پذیرش ثبت کنید.";
-          patient.addEventListener("change",()=>{patientNumberHint.textContent="شماره پرونده انتخاب‌شده: "+(patient.value||"هنوز انتخاب نشده");});
-        }catch(e){patient.replaceChildren();const error=document.createElement("option");error.value="";error.textContent="فهرست پرونده‌ها دریافت نشد";patient.append(error);status.textContent=e.message;}
-      };
-      await loadPatients();
-      form.addEventListener("submit",async event=>{event.preventDefault();if(!patient.value){status.textContent="لطفاً مریض را از فهرست انتخاب کنید.";return;}save.disabled=true;try{await api("/api/org/appointments",{method:"POST",body:JSON.stringify({patientNumber:patient.value,doctorName:doctor.value.trim(),scheduledAt:new Date(date.value).toISOString()})});form.reset();patientNumberHint.textContent="پس از انتخاب نام، شماره پرونده خودکار انتخاب می‌شود.";status.textContent="نوبت ثبت شد.";await refresh();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+      const save=document.createElement("button");save.type="submit";save.textContent="ثبت نوبت";save.style.cssText="border:0;border-radius:8px;padding:10px;background:#18785f;color:white;font:inherit";form.append(doctor,date,save);detail.append(form);
+      form.addEventListener("submit",async event=>{event.preventDefault();if(!selectedPatientNumber){status.textContent="ابتدا مریض را از نتایج جست‌وجو انتخاب کنید یا مریض جدید ثبت کنید.";return;}save.disabled=true;try{await api("/api/org/appointments",{method:"POST",body:JSON.stringify({patientNumber:selectedPatientNumber,doctorName:doctor.value.trim(),scheduledAt:new Date(date.value).toISOString()})});form.reset();selectedPatientNumber="";patientNumberHint.textContent="هنوز مریضی انتخاب نشده است.";status.textContent="نوبت ثبت شد.";await refresh();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
     }
     const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";detail.append(list);
     const labels={pending:"در انتظار تأیید",confirmed:"تأیید شده",completed:"تکمیل شده",cancelled:"لغو شده"};

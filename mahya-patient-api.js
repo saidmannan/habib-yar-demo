@@ -86,6 +86,9 @@ async function timelineStatement(db, session, env, randomHex, patientId, encount
     encryptedPayload, encryptedPayload ? Number(env.PATIENT_DATA_KEY_VERSION || 1) : null, createdAt, ...guardBindings);
 }
 
+function normalizePatientSearch(value){return String(value||'').normalize('NFKC').toLowerCase().replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');}
+async function patientSearchHash(env,type,value){const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(env.PATIENT_DATA_ENCRYPTION_KEY||'')));const k=await crypto.subtle.importKey('raw',d,{name:'HMAC',hash:'SHA-256'},false,['sign']);const s=await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(type+':'+value));return Array.from(new Uint8Array(s),b=>b.toString(16).padStart(2,'0')).join('');}
+async function patientSearchStatements(db,env,session,id,identity,patientNumber){const values=new Map(),name=normalizePatientSearch(identity.fullName);for(const part of new Set([name,...name.split(' ')].filter(Boolean)))for(let n=2;n<=Math.min(part.length,64);n++)values.set('name:'+part.slice(0,n),['name',part.slice(0,n)]);const phone=String(identity.phone||'').replace(/\D/g,'');for(let n=2;n<=Math.min(phone.length,24);n++)values.set('phone:'+phone.slice(0,n),['phone',phone.slice(0,n)]);const number=String(patientNumber||'').toUpperCase().replace(/[^A-Z0-9-]/g,'');for(let n=2;n<=Math.min(number.length,32);n++)values.set('patient_number:'+number.slice(0,n),['patient_number',number.slice(0,n)]);const out=[];for(const [type,value] of values.values()){const hash=await patientSearchHash(env,type,value);out.push(db.prepare('INSERT OR IGNORE INTO patient_search_index (organization_id,patient_id,index_type,token_hash,created_at) VALUES (?,?,?,?,?)').bind(session.organization_id,id,type,hash,now()));}return out;}
 export async function handlePatientApi(request, env, session, helpers) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -185,10 +188,12 @@ export async function handlePatientApi(request, env, session, helpers) {
     const date=new Date(createdAt).toISOString().slice(0,10).replaceAll("-","");
     const patientNumber="P-"+date+"-"+randomHex(3).toUpperCase(), encounterNumber="E-"+date+"-"+randomHex(3).toUpperCase();
     const encryptedIdentity=await encryptPatientPayload(identity,env,encryptionContext(session,patientId,"patient_identity"));
+    const searchIndexStatements=await patientSearchStatements(db,env,session,patientId,identity,patientNumber);
     const encryptedComplaint=await encryptPatientPayload(intake,env,encryptionContext(session,encounterId,"encounter_chief_complaint"));
     const timeline=await timelineStatement(db,session,env,randomHex,patientId,encounterId,"reception_intake_created",doctors.id,{urgency:intake.urgency,suggestedSpecialty:intake.suggestedSpecialty,assignedDoctor:intake.assignedDoctor||null},"SELECT 1 FROM patient_encounters WHERE id=? AND organization_id=?",[encounterId,session.organization_id]);
     await db.batch([
       db.prepare("INSERT INTO patients (id,organization_id,patient_number,identity_ciphertext,encryption_key_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'active',?,?,?)").bind(patientId,session.organization_id,patientNumber,encryptedIdentity,Number(env.PATIENT_DATA_KEY_VERSION||1),session.user_id,createdAt,createdAt),
+      ...searchIndexStatements,
       db.prepare("INSERT INTO patient_encounters (id,organization_id,patient_id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,created_by,assigned_department_id,attending_user_id) VALUES (?,?,?,?,?,'open',?,?,?,?,?,NULL)").bind(encounterId,session.organization_id,patientId,encounterNumber,intake.urgency==="emergency"?"emergency":"outpatient",encryptedComplaint,Number(env.PATIENT_DATA_KEY_VERSION||1),createdAt,session.user_id,doctors.id),
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'encounter',?,?,?,? WHERE EXISTS (SELECT 1 FROM patient_encounters WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"reception_intake_created",encounterId,doctors.id,JSON.stringify({patientNumber,urgency:intake.urgency}),createdAt,encounterId,session.organization_id),
       timeline
@@ -196,6 +201,15 @@ export async function handlePatientApi(request, env, session, helpers) {
     return json({ok:true,id:patientId,patientNumber,encounterId,encounterNumber,assignedDoctor:intake.assignedDoctor,room:intake.room,queued:!intake.assignedDoctor},201);
   }
 
+  if(path==="/api/org/patients/search" && method==="GET"){
+    if(!["department_manager","owner"].includes(session.role)||(session.role==="department_manager"&&!["reception","doctors"].includes(code)))return fail("اجازه جست‌وجوی پرونده‌ها را ندارید.",403);
+    const raw=clean(url.searchParams.get("q")).slice(0,80),normalized=normalizePatientSearch(raw);if(normalized.length<2)return json({patients:[]});
+    const digits=raw.replace(/\D/g,"");let type,tokens;if(/^P[-\s]/i.test(raw)){type="patient_number";tokens=[raw.toUpperCase().replace(/[^A-Z0-9-]/g,"")];}else if(/^[0-9+()\-\s]+$/.test(raw)&&digits.length>=2){type="phone";tokens=[digits];}else{type="name";tokens=[...new Set(normalized.split(" ").filter(x=>x.length>=2))].slice(0,4);}
+    const hashes=await Promise.all(tokens.map(x=>patientSearchHash(env,type,x))),marks=hashes.map(()=>"?").join(",");
+    const sql="SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at FROM patient_search_index si JOIN patients p ON p.id=si.patient_id AND p.organization_id=si.organization_id WHERE si.organization_id=? AND si.index_type=? AND si.token_hash IN ("+marks+") AND (?=1 OR EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?) OR (?=? AND p.created_by=?) OR EXISTS (SELECT 1 FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id WHERE e.patient_id=p.id AND wt.organization_id=p.organization_id AND wt.target_department_id=? AND wt.status NOT IN (?,?))) GROUP BY p.id HAVING COUNT(DISTINCT si.token_hash)=? ORDER BY p.created_at DESC LIMIT 20";
+    const rows=await db.prepare(sql).bind(session.organization_id,type,...hashes,session.role==="owner"?1:0,session.department_id,session.user_id,now(),code,"reception",session.user_id,session.department_id,"cancelled","rejected",hashes.length).all();
+    const patients=[];for(const row of rows.results||[]){const identity=await readIdentity(row,env,session);patients.push({id:row.id,patientNumber:row.patient_number,fullName:identity.fullName,phone:identity.phone||""});}await audit(db,session.organization_id,session.user_id,"patient_search","patient",null,session.department_id,{resultCount:patients.length});return json({patients});
+  }
   const patientMatch = path.match(/^\/api\/org\/patients(?:\/([a-f0-9]{32}))?$/i);
   if (patientMatch && method === "POST" && !patientMatch[1]) {
     if (session.role !== "department_manager" || code !== "reception") {
@@ -217,12 +231,14 @@ export async function handlePatientApi(request, env, session, helpers) {
     }
     const id = randomHex(16), createdAt = now();
     const encrypted = await encryptPatientPayload(identity, env, encryptionContext(session, id, "patient_identity"));
+    const searchIndexStatements=await patientSearchStatements(db,env,session,id,identity,patientNumber);
     const patientNumber = "P-" + new Date(createdAt).toISOString().slice(0, 10).replaceAll("-", "") + "-" + randomHex(3).toUpperCase();
     const timeline = await timelineStatement(db, session, env, randomHex, id, null, "patient_registered", session.department_id, null,
       "SELECT 1 FROM patients WHERE id=? AND organization_id=?", [id, session.organization_id]);
     await db.batch([
       db.prepare("INSERT INTO patients (id,organization_id,patient_number,identity_ciphertext,encryption_key_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'active',?,?,?)")
         .bind(id, session.organization_id, patientNumber, encrypted, Number(env.PATIENT_DATA_KEY_VERSION || 1), session.user_id, createdAt, createdAt),
+      ...searchIndexStatements,
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'patient',?,?,?,? WHERE EXISTS (SELECT 1 FROM patients WHERE id=? AND organization_id=?)")
         .bind(session.organization_id, session.user_id, "patient_registered", id, session.department_id, JSON.stringify({ patientNumber }), createdAt, id, session.organization_id),
       timeline
