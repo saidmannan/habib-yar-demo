@@ -246,6 +246,55 @@ export async function handleOrganizationRequest(request,env){
    await audit(db,session.organization_id,session.user_id,"management_overview_read","organization",session.organization_id);
    return json({summary:{departments,activeUsers,departmentManagers,patients,openEncounters:encounters,pendingTasks,financeEntries,activeStaff:staff,openOperations:operations,lowStockItems:inventoryLow,pendingAppointments,totalBeds,occupiedBeds,pharmacyLowStock:pharmacyLow,expiredMedicines,activeDoctorSchedules:activeSchedules},finance:finance.results||[]});
   }
+
+  if(path.startsWith("/api/org/hr/attendance")||path.startsWith("/api/org/hr/leaves")){
+   const hrAccess=canManage||(session.role==="department_manager"&&session.department_id===session.organization_id+":hr");
+   if(!hrAccess)return fail("دسترسی به منابع بشری مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS hr_attendance (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,staff_id TEXT NOT NULL,work_date TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('present','absent','late','leave')),note TEXT,created_by TEXT,created_at INTEGER NOT NULL,UNIQUE(organization_id,staff_id,work_date))").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS hr_attendance_org_date ON hr_attendance(organization_id,work_date DESC)").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS hr_leave_requests (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,staff_id TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL,reason TEXT,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),created_by TEXT,reviewed_by TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS hr_leaves_org_status ON hr_leave_requests(organization_id,status,start_date)").run();
+   if(path==="/api/org/hr/attendance"&&method==="GET"){
+    const rows=await db.prepare("SELECT id,staff_id,work_date,status,note,created_at FROM hr_attendance WHERE organization_id=? ORDER BY work_date DESC,created_at DESC LIMIT 300").bind(session.organization_id).all();
+    return json({attendance:rows.results||[]});
+   }
+   if(path==="/api/org/hr/attendance"&&method==="POST"){
+    const b=await bodyJson(request);
+    if(!validText(b.staffId,32,32)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.workDate||"")||!["present","absent","late","leave"].includes(b.status))return fail("کارمند، تاریخ و وضعیت حاضری را درست انتخاب کنید.");
+    const staff=await db.prepare("SELECT id FROM hr_staff_records WHERE id=? AND organization_id=? AND status='active'").bind(b.staffId,session.organization_id).first();
+    if(!staff)return fail("کارمند فعال پیدا نشد.",404);
+    const id=randomHex(16),createdAt=Date.now();
+    try{await db.prepare("INSERT INTO hr_attendance (id,organization_id,staff_id,work_date,status,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(id,session.organization_id,b.staffId,b.workDate,b.status,validText(b.note,1,250)?b.note.trim():null,session.user_id,createdAt).run();}
+    catch(e){if(String(e).includes("UNIQUE"))return fail("حاضری این کارمند برای این تاریخ قبلاً ثبت شده است.",409);throw e;}
+    await audit(db,session.organization_id,session.user_id,"hr_attendance_recorded","hr_attendance",id,session.department_id,{workDate:b.workDate,status:b.status});
+    return json({ok:true,id},201);
+   }
+   if(path==="/api/org/hr/leaves"&&method==="GET"){
+    const rows=await db.prepare("SELECT id,staff_id,start_date,end_date,reason,status,created_at,updated_at FROM hr_leave_requests WHERE organization_id=? ORDER BY created_at DESC LIMIT 200").bind(session.organization_id).all();
+    return json({leaves:rows.results||[]});
+   }
+   if(path==="/api/org/hr/leaves"&&method==="POST"){
+    const b=await bodyJson(request);
+    if(!validText(b.staffId,32,32)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.startDate||"")||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.endDate||"")||b.endDate<b.startDate)return fail("کارمند و تاریخ شروع و ختم رخصتی را درست وارد کنید.");
+    const staff=await db.prepare("SELECT id FROM hr_staff_records WHERE id=? AND organization_id=? AND status='active'").bind(b.staffId,session.organization_id).first();
+    if(!staff)return fail("کارمند فعال پیدا نشد.",404);
+    if(b.reason!==undefined&&!validText(b.reason,1,300))return fail("دلیل رخصتی معتبر نیست.");
+    const id=randomHex(16),now=Date.now();
+    await db.prepare("INSERT INTO hr_leave_requests (id,organization_id,staff_id,start_date,end_date,reason,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)").bind(id,session.organization_id,b.staffId,b.startDate,b.endDate,b.reason?b.reason.trim():null,session.user_id,now,now).run();
+    await audit(db,session.organization_id,session.user_id,"hr_leave_requested","hr_leave",id,session.department_id);
+    return json({ok:true,id},201);
+   }
+   const leaveMatch=path.match(/^\\/api\\/org\\/hr\\/leaves\\/([a-f0-9]{32})$/i);
+   if(leaveMatch&&method==="PATCH"){
+    const b=await bodyJson(request);
+    if(!["approved","rejected"].includes(b.status))return fail("وضعیت بررسی رخصتی معتبر نیست.");
+    const result=await db.prepare("UPDATE hr_leave_requests SET status=?,reviewed_by=?,updated_at=? WHERE id=? AND organization_id=? AND status='pending'").bind(b.status,session.user_id,Date.now(),leaveMatch[1],session.organization_id).run();
+    if(!result.meta?.changes)return fail("درخواست رخصتی در انتظار پیدا نشد.",404);
+    await audit(db,session.organization_id,session.user_id,"hr_leave_reviewed","hr_leave",leaveMatch[1],session.department_id,{status:b.status});
+    return json({ok:true});
+   }
+   return fail("مسیر منابع بشری پیدا نشد.",404);
+  }
   if(path==="/api/org/hr/staff"||/^\/api\/org\/hr\/staff\/[a-f0-9]{32}$/i.test(path)){
    const hrAccess=canManage||(session.role==="department_manager"&&session.department_id===session.organization_id+":hr");
    if(!hrAccess)return fail("دسترسی به معلومات منابع بشری مجاز نیست.",403);
