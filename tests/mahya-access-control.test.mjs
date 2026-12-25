@@ -34,10 +34,13 @@ test("deployed Worker embeds the current organization UI source", () => {
   assert.match(orgUi, /if\(code==="doctors"&&currentUser\?\.role==="department_manager"\)/);
 });
 
-test("appointment creation requires an active scheduled doctor and rejects exact-time conflicts", () => {
+test("appointment creation validates the doctor's local weekday and working hours and inserts atomically", () => {
   const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
-  assert.match(organization, /SELECT id FROM doctor_schedules WHERE organization_id=\? AND doctor_name=\? AND active=1 LIMIT 1/);
-  assert.match(organization, /SELECT id FROM doctor_appointments WHERE organization_id=\? AND doctor_name=\? AND scheduled_at=\? AND status IN \('pending','confirmed'\) LIMIT 1/);
+  assert.match(organization, /timeZone:env\.ORG_TIME_ZONE\|\|"Asia\/Kabul"/);
+  assert.match(organization, /weekday=\? AND start_time<=\? AND end_time>\?/);
+  assert.match(organization, /INSERT INTO doctor_appointments[\s\S]*?WHERE NOT EXISTS \(SELECT 1 FROM doctor_appointments/);
+  assert.match(organization, /این داکتر در روز و ساعت انتخاب‌شده برنامه فعال ندارد/);
+  assert.match(organization, /این زمان برای داکتر قبلاً رزرو شده است/);
 });
 
 test("patient API denies general-manager clinical reads and owner clinical writes", async () => {
