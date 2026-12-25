@@ -387,7 +387,7 @@
   async function openAppointmentsWorkspace(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent="نوبت‌دهی — ثبت و پیگیری ملاقات‌ها";
-    const intro=document.createElement("p");intro.textContent="مریض را از فهرست پرونده‌های قابل دسترس انتخاب کنید؛ شماره پرونده به‌صورت خودکار درج می‌شود. اگر مریض در فهرست نیست، ابتدا پرونده او را در پذیرش ثبت کنید.";
+    const intro=document.createElement("p");intro.textContent="با نام، شماره تماس یا شماره پرونده جست‌وجو کنید. اگر مریض پرونده ندارد، پذیرش می‌تواند همین‌جا او را ثبت کند و سپس نوبت بسازد.";
     const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
     const back=document.createElement("button");back.type="button";back.textContent="← بازگشت به بخش قبلی";back.style.cssText="justify-self:start;border:1px solid #dce8e4;border-radius:8px;padding:8px 11px;background:#f4f8f6;color:#24594e;font:inherit;font-size:11px";
     back.addEventListener("click",()=>{const dept=(currentUser?.departmentId||"").split(":").pop();if(dept==="doctors")openDoctorSchedule();else openPatientWorkspace("reception");});
