@@ -117,3 +117,20 @@ test("organization-wide managers are restricted from department-account administ
   assert.ok(patientApi.includes('if (session.role !== "department_manager") return false;'));
   assert.ok(patientApi.includes('if (method === "POST" && session.role === "owner") return fail("دسترسی مالک به معلومات بالینی فقط خواندنی است.", 403);'));
 });
+
+test("management overview API and dashboard use the same organization-scoped summary contract", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const ui = readFileSync(new URL("../org-ui.js", import.meta.url), "utf8");
+  const apiBlock = organization.slice(organization.indexOf('if(path==="/api/org/reports/overview"'), organization.indexOf('if(path.startsWith("/api/org/hr/attendance")'));
+  const expected = ["departments","activeUsers","departmentManagers","patients","openEncounters","pendingTasks","financeEntries","activeStaff","openOperations","lowStockItems","pendingAppointments","totalBeds","occupiedBeds","pharmacyLowStock","expiredMedicines","activeDoctorSchedules"];
+  assert.ok(apiBlock.includes('if(!canManage)return fail("فقط مالک و مدیر عمومی می‌توانند گزارش کلی سازمان را ببینند."'));
+  assert.ok(apiBlock.includes('WHERE organization_id=?'));
+  assert.ok(apiBlock.includes('return json({summary:'));
+  for (const key of expected) {
+    assert.ok(apiBlock.includes(key), "API summary is missing " + key);
+    assert.ok(ui.includes('["' + key + '"'), "Dashboard is missing summary field " + key);
+  }
+  assert.ok(apiBlock.includes('finance:finance.results||[]'));
+  assert.ok(ui.includes('data.finance.forEach'));
+  assert.ok(ui.includes('api("/api/org/security/health")'));
+});
