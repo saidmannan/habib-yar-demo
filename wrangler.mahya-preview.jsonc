@@ -6,6 +6,7 @@
   "vars": {
     "ORG_ID": "habib-yar",
     "ORG_NAME": "محیط آزمایشی محیا",
+    "ORG_TIME_ZONE": "Asia/Kabul",
     "PATIENT_DATA_KEY_VERSION": "1"
   },
   "ai": {
