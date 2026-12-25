@@ -103,9 +103,9 @@ test("organization module APIs enforce department-scoped backend authorization",
     'session.department_id===ownDepartment'
   ];
   for (const fragment of expected) assert.ok(organization.includes(fragment), "Missing authorization rule: " + fragment);
-  assert.match(organization, /if\(!hrAccess\)return fail/);
-  assert.match(organization, /if\(!financeAccess\)return fail/);
-  assert.match(organization, /if\(!canManage&&!managerAllowed\)return fail/);
+  assert.ok(organization.includes("if(!hrAccess)return fail"));
+  assert.ok(organization.includes("if(!financeAccess)return fail"));
+  assert.ok(organization.includes("if(!canManage&&!managerAllowed)return fail"));
 });
 
 test("organization-wide managers are restricted from department-account administration and clinical data", () => {
