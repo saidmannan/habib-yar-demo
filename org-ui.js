@@ -246,6 +246,32 @@
   }
 
 
+
+  async function openBedsWorkspace(){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const title=document.createElement("strong");title.textContent="بسترها و اتاق‌ها — مدیریت ظرفیت";
+    const intro=document.createElement("p");intro.textContent="ثبت اتاق و بستر و تغییر وضعیت خالی، اشغال یا ترمیم. این نسخه مریض را به بستر وصل نمی‌کند.";
+    const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
+    const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const field=placeholder=>{const x=document.createElement("input");x.placeholder=placeholder;x.required=true;x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
+    const ward=field("نام بخش"),room=field("شماره اتاق"),bed=field("شماره بستر"),type=field("نوع بستر (اختیاری)");type.required=false;
+    const save=document.createElement("button");save.type="submit";save.textContent="ثبت بستر";save.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:9px;background:#18785f;color:white;font:inherit";form.append(ward,room,bed,type,save);
+    const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";detail.append(title,intro,status,form,list);
+    const labels={vacant:"خالی",occupied:"اشغال",maintenance:"در حال ترمیم"};
+    const refresh=async()=>{try{const data=await api("/api/org/wards/beds");list.replaceChildren();
+      if(!data.beds.length){const empty=document.createElement("small");empty.textContent="هنوز بستری ثبت نشده است.";list.append(empty);}
+      data.beds.forEach(item=>{const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:9px;padding:9px;display:grid;gap:6px";
+        const heading=document.createElement("strong");heading.textContent=item.ward_name+" · اتاق "+item.room_number+" · بستر "+item.bed_number;heading.style.fontSize="11px";
+        const meta=document.createElement("small");meta.textContent=(item.bed_type||"بستر عمومی")+" · وضعیت: "+labels[item.status];meta.style.cssText="font-size:10px;color:#71877f";
+        const select=document.createElement("select");Object.entries(labels).forEach(([v,l])=>{const o=document.createElement("option");o.value=v;o.textContent=l;o.selected=v===item.status;select.append(o);});select.style.cssText="padding:8px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";
+        const update=document.createElement("button");update.type="button";update.textContent="ذخیره وضعیت";update.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";update.addEventListener("click",async()=>{update.disabled=true;try{await api("/api/org/wards/beds/"+item.id,{method:"PATCH",body:JSON.stringify({status:select.value})});await refresh();}catch(e){status.textContent=e.message;}finally{update.disabled=false;}});
+        row.append(heading,meta,select,update);list.append(row);
+      });
+    }catch(e){status.textContent=e.message;}};
+    form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/wards/beds",{method:"POST",body:JSON.stringify({wardName:ward.value.trim(),roomNumber:room.value.trim(),bedNumber:bed.value.trim(),bedType:type.value.trim()})});form.reset();await refresh();status.textContent="بستر ثبت شد.";}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+    await refresh();
+  }
+
   async function openPharmacyWorkspace(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent="دواخانه — مدیریت موجودی و تاریخ انقضا";
@@ -533,6 +559,7 @@
     if((card.dataset.module||"").includes("گدام")){openInventory();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
     if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
+    if(code==="wards"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("بسترها"))){openBedsWorkspace();return;}
     if(code==="pharmacy"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("دواخانه"))){openPharmacyWorkspace();return;}
     if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){openDoctorSchedule();return;}
     if(code==="hr"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("منابع بشری"))){openHrWorkspace();return;}
