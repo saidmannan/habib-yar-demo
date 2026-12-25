@@ -583,6 +583,7 @@
       });
       panel.append(form);
     }
+    if(code==="reception"){const appointments=makeButton("مدیریت نوبت‌های ملاقات");appointments.addEventListener("click",openAppointmentsWorkspace);panel.append(appointments);}
     const refresh=makeButton("تازه‌سازی فهرست");refresh.addEventListener("click",async()=>{await refreshPatients();await loadTasks();});
     if(code!=="reception"&&currentUser?.role==="department_manager")panel.append(taskPanel);
     panel.append(refresh,list);
@@ -601,8 +602,7 @@
       if(moduleName.includes("لابراتوار")){openPatientWorkspace("laboratory");return;}
       if(moduleName.includes("رادیولوژی")){openPatientWorkspace("radiology");return;}
     }
-    if((code==="reception"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("پذیرش")))){openAppointmentsWorkspace();return;}
-    if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
+if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){openFinanceWorkspace();return;}
     if(code==="wards"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("بسترها"))){openBedsWorkspace();return;}
     if(code==="pharmacy"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("دواخانه"))){openPharmacyWorkspace();return;}
     if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){openDoctorSchedule();return;}
