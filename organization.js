@@ -205,8 +205,9 @@ export async function handleOrganizationRequest(request,env){
     db.prepare("INSERT INTO org_chat_messages (id,conversation_id,organization_id,user_id,role,content,created_at) VALUES (?,?,?,?, 'assistant',?,?)").bind(assistantMessageId,conversationId,session.organization_id,session.user_id,String(answer).slice(0,12000),now+1),
     db.prepare("UPDATE org_chat_conversations SET title=?,updated_at=? WHERE id=? AND organization_id=? AND user_id=?").bind(title,now+1,conversationId,session.organization_id,session.user_id)
    ];
-   const total=Number(conversation.summary_message_count||0)+history.length+2;
-   if(total>=24&&total%24<2){
+   const priorCount=await db.prepare("SELECT COUNT(*) AS total FROM org_chat_messages WHERE conversation_id=? AND organization_id=? AND user_id=?").bind(conversationId,session.organization_id,session.user_id).first();
+   const total=Number(priorCount?.total||0)+2;
+   if(total>=24&&total%24===0){
     try{
      const sum=await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast",{messages:[{role:"system",content:"خلاصه فشرده و دقیق حافظه این گفتگو را به زبان دری بنویس. تصمیم‌ها، ترجیحات و کارهای باز را نگه‌دار؛ رمزها، اسرار و اطلاعات شناسایی مریضان را حذف کن. حداکثر ۱۲۰۰ حرف."},{role:"user",content:JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:String(answer)}]).slice(-14000)}],max_tokens:450,temperature:0.1});
      const summary=String(sum?.response||"").slice(0,4000);
