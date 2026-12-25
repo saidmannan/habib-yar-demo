@@ -293,3 +293,29 @@ test("owner bootstrap and successful login write their audit rows in the same D1
   assert.ok(login.includes("INSERT INTO audit_logs"));
   assert.ok(!login.includes('await audit(db,u.organization_id,u.id,"login"'));
 });
+
+
+test("patient, encounter, clinical, and workflow mutations commit audit records atomically", () => {
+  const patientApi = readFileSync(new URL("../mahya-patient-api.js", import.meta.url), "utf8");
+  const actions = [
+    "patient_access_revoked",
+    "patient_access_granted",
+    "patient_registered",
+    "patient_encounter_created",
+    "workflow_task_created",
+    "workflow_task_status_changed",
+    "clinical_record_created"
+  ];
+  for (const action of actions) {
+    const actionAt = patientApi.indexOf('"' + action + '"');
+    assert.notEqual(actionAt, -1, "missing patient audit action: " + action);
+    const batchAt = patientApi.lastIndexOf("await db.batch([", actionAt);
+    assert.notEqual(batchAt, -1, "mutation is not in a D1 batch: " + action);
+    const auditAt = patientApi.indexOf("INSERT INTO audit_logs", batchAt);
+    assert.ok(auditAt >= batchAt && auditAt < actionAt, "audit insert is not in the same batch: " + action);
+  }
+  for (const action of actions) {
+    assert.ok(!patientApi.includes("await audit(db, session.organization_id, session.user_id, \"" + action + "\""),
+      "mutation audit must not be written after the transaction: " + action);
+  }
+});
