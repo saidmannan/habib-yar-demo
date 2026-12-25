@@ -1,4 +1,4 @@
-name: MAHYA encryption unit tests
+name: MAHYA security and access tests
 
 on:
   push:
@@ -7,6 +7,10 @@ on:
   pull_request:
     branches:
       - main
+
+concurrency:
+  group: mahya-security-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
