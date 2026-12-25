@@ -61,7 +61,7 @@ test("patient API denies general-manager clinical reads and owner clinical write
 
   const generalManager = await handlePatientApi(
     new Request("https://example.test/api/org/patients/" + "b".repeat(32)),
-    { ORG_DB: db }, { ...base, role: "general_manager" }, helpers
+    { ORG_DB: db, PATIENT_DATA_ENCRYPTION_KEY: "a".repeat(64) }, { ...base, role: "general_manager" }, helpers
   );
   assert.equal(generalManager.status, 403);
 
