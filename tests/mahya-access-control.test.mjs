@@ -229,7 +229,7 @@ test("HR, operations, ward, and doctor-schedule mutations commit audit records a
   assert.ok(wards.includes("WHERE EXISTS (SELECT 1 FROM ward_beds"));
 
   const doctorsStart = organization.indexOf('if(path.startsWith("/api/org/doctors/schedule"))');
-  const doctorsEnd = organization.indexOf('if(path===" /api/org/inventory"', doctorsStart);
+  const doctorsEnd = organization.indexOf('if(path==="/api/org/inventory"&&(method==="GET"||method==="POST"))', doctorsStart);
   const doctors = organization.slice(doctorsStart, doctorsEnd === -1 ? undefined : doctorsEnd);
   for (const action of ["doctor_schedule_created", "doctor_schedule_status_changed"]) {
     assert.ok(doctors.includes(action), "missing doctor schedule audit action: " + action);
@@ -257,7 +257,7 @@ test("password and manager-account changes commit revocation and audit together"
   for (const [action, marker] of accountActions) {
     const start = organization.indexOf(marker);
     assert.notEqual(start, -1, "missing account route for " + action);
-    const next = organization.indexOf("\\n  if(", start + marker.length);
+    const next = organization.indexOf("\n  if(", start + marker.length);
     const block = organization.slice(start, next === -1 ? undefined : next);
     assert.ok(block.includes("INSERT INTO audit_logs"), "missing audit insert for " + action);
     assert.ok(block.includes(action), "missing audit action " + action);
