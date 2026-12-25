@@ -285,6 +285,7 @@
     form.append(name,formType,unit,batch,expiry,quantity,minimum,save);
     const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";
     detail.append(title,intro,status,form,list);
+    const taskButton=document.createElement("button");taskButton.type="button";taskButton.textContent="بازکردن درخواست‌های مریضان و نسخه‌های ارسالی";taskButton.style.cssText="border:0;border-radius:8px;padding:9px;background:#eaf3ef;color:#24594e;font:inherit;font-size:11px";taskButton.addEventListener("click",()=>openPatientWorkspace("pharmacy"));detail.append(taskButton);
     const refresh=async()=>{try{const data=await api("/api/org/pharmacy/items");list.replaceChildren();
       if(!data.items.length){const empty=document.createElement("small");empty.textContent="هنوز قلم دوایی ثبت نشده است.";list.append(empty);}
       data.items.forEach(item=>{const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:9px;padding:10px;display:grid;gap:6px";
