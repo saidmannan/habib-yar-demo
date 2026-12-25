@@ -600,7 +600,7 @@
             radiology:[["imaging_report","گزارش تصویربرداری"]],
             pharmacy:[["other","یادداشت دواخانه"]]
           }[code]||[];
-          if(allowed.length){
+          if(allowed.length&&currentUser?.role!=="owner"){
             const form=document.createElement("form");form.style.cssText="display:grid;gap:7px";
             const type=document.createElement("select");allowed.forEach(([value,labelText])=>{const option=document.createElement("option");option.value=value;option.textContent=labelText;type.append(option);});
             const content=document.createElement("textarea");content.placeholder="متن یادداشت یا نتیجه را وارد کنید";content.required=true;content.rows=3;content.style.cssText="width:100%;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
@@ -609,7 +609,7 @@
             form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/encounters/"+encounter.id+"/records",{method:"POST",body:JSON.stringify({type:type.value,payload:{text:content.value.trim()}})});content.value="";await loadRecords();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
             box.append(form);
           }
-          if(code==="doctors"){
+          if(code==="doctors"&&currentUser?.role==="department_manager"){
             const taskForm=document.createElement("form");taskForm.style.cssText="display:grid;gap:7px;border-top:1px solid #e7eeea;padding-top:8px";
             const target=document.createElement("select");
             for(const [value,labelText] of [["laboratory","لابراتوار"],["radiology","رادیولوژی"],["pharmacy","دواخانه"],["finance","مالی"]]){const option=document.createElement("option");option.value=value;option.textContent=labelText;target.append(option);}
