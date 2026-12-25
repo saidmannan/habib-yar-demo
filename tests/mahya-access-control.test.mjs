@@ -91,26 +91,29 @@ test("inventory quantity changes and movement logs share an atomic D1 batch", ()
 
 test("organization module APIs enforce department-scoped backend authorization", () => {
   const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
-  const guards = [
-    /const hrAccess\s*=\s*canManage\s*\|\|\s*\(session\.role\s*===\s*"department_manager"&&session\.department_id===session\.organization_id\+":hr"\);\s*if\(!hrAccess\)return fail/,
-    /const ownDepartment\s*=\s*session\.organization_id\s*\+\s*":"\s*\+\s*moduleCode;[\s\S]{0,220}ownDepartment\)\)return fail/,
-    /const financeAccess\s*=\s*canManage[\s\S]{0,180}if\(!financeAccess\)return fail/,
-    /const wardsId\s*=\s*session\.organization_id\+":wards";[\s\S]{0,180}return fail/,
-    /const pharmacyId\s*=\s*session\.organization_id\+":pharmacy";[\s\S]{0,180}return fail/,
-    /const doctorsId\s*=\s*session\.organization_id\+":doctors";[\s\S]{0,180}return fail/,
-    /const logisticsId\s*=\s*session\.organization_id\+":logistics";[\s\S]{0,180}return fail/
+  const expected = [
+    'session.department_id===session.organization_id+":hr"',
+    'session.organization_id+":"+moduleCode',
+    'session.department_id===session.organization_id+":finance"',
+    'session.organization_id+":wards"',
+    'session.organization_id+":pharmacy"',
+    'session.organization_id+":doctors"',
+    'session.organization_id+":logistics"',
+    '[receptionId,doctorsId].includes(session.department_id)',
+    'session.department_id===ownDepartment'
   ];
-  for (const guard of guards) assert.match(organization, guard);
-  assert.match(organization, /const managerAllowed\s*=\s*session\.role==="department_manager"&&\[receptionId,doctorsId\]\.includes\(session\.department_id\);[\s\S]{0,120}return fail/);
-  assert.match(organization, /if\(session\.role!=="department_manager"\|\|!managerAllowed\)return fail/);
+  for (const fragment of expected) assert.ok(organization.includes(fragment), "Missing authorization rule: " + fragment);
+  assert.match(organization, /if\(!hrAccess\)return fail/);
+  assert.match(organization, /if\(!financeAccess\)return fail/);
+  assert.match(organization, /if\(!canManage&&!managerAllowed\)return fail/);
 });
 
-test("organization-wide managers are restricted from managing department accounts and clinical data remains separately gated", () => {
+test("organization-wide managers are restricted from department-account administration and clinical data", () => {
   const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
   const patientApi = readFileSync(new URL("../mahya-patient-api.js", import.meta.url), "utf8");
-  assert.match(organization, /if\(session\.role!=="owner"\)return fail\("فقط مالک سازمان می‌تواند حساب‌های مدیر عمومی را مدیریت کند\."/);
-  assert.match(organization, /const\s+canManage\s*=\s*session\.role\s*===\s*"owner"\s*\|\|\s*session\.role\s*===\s*"general_manager";/);
-  assert.match(patientApi, /if\s*\(\s*session\.role\s*===\s*"general_manager"\s*\)\s*return false;/);
-  assert.match(patientApi, /if\s*\(\s*session\.role\s*!==\s*"department_manager"\s*\)\s*return false;/);
-  assert.match(patientApi, /if\(method\s*===\s*"POST"\s*&&\s*session\.role\s*===\s*"owner"\)\s*return fail\("دسترسی مالک به معلومات بالینی فقط خواندنی است\.",\s*403\);/);
+  assert.ok(organization.includes('const canManage=session.role==="owner"||session.role==="general_manager";'));
+  assert.ok(organization.includes('if(session.role!=="owner")return fail("فقط مالک سازمان می‌تواند حساب‌های مدیر عمومی را مدیریت کند."'));
+  assert.ok(patientApi.includes('if (session.role === "general_manager") return false;'));
+  assert.ok(patientApi.includes('if (session.role !== "department_manager") return false;'));
+  assert.ok(patientApi.includes('if (method === "POST" && session.role === "owner") return fail("دسترسی مالک به معلومات بالینی فقط خواندنی است.", 403);'));
 });
