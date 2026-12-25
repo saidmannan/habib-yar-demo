@@ -25,5 +25,5 @@ jobs:
         run: node --check worker.js && node --check organization.js && node --check mahya-crypto.js && node --check mahya-patient-api.js && node --check org-ui.js
       - name: Validate preview Worker configuration
         run: node --input-type=module -e 'import fs from "node:fs"; JSON.parse(fs.readFileSync("wrangler.mahya-preview.jsonc", "utf8"));'
-      - name: Run encryption tests
-        run: node --test tests/mahya-crypto.test.mjs
+      - name: Run security and encryption tests
+        run: node --test tests/mahya-crypto.test.mjs tests/mahya-access-control.test.mjs
