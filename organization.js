@@ -398,7 +398,7 @@ export async function handleOrganizationRequest(request,env){
    if(!sets.length)return fail("تغییری برای ثبت فرستاده نشده است.");
    sets.push("updated_by=?","updated_at=?");values.push(session.user_id,Date.now(),recordId,session.organization_id,moduleCode);
    const changedAt=Date.now();
-   sets[sets.length-1]="updated_at=?";values[values.length-2]=changedAt;
+   values[values.length-2]=changedAt;
    const result=await db.batch([
     db.prepare("UPDATE organization_operation_records SET "+sets.join(",")+" WHERE id=? AND organization_id=? AND module_code=?").bind(...values),
     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'organization_record',?,?,?,? WHERE EXISTS (SELECT 1 FROM organization_operation_records WHERE id=? AND organization_id=? AND module_code=? AND updated_at=?)").bind(session.organization_id,session.user_id,"operation_record_updated",recordId,session.department_id,JSON.stringify({moduleCode,changedFields:Object.keys(b)}),changedAt,recordId,session.organization_id,moduleCode,changedAt)
