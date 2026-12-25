@@ -236,7 +236,7 @@ export async function handleOrganizationRequest(request,env){
     count("SELECT COUNT(*) AS total FROM organization_operation_records WHERE organization_id=? AND status IN ('pending','in_progress')",session.organization_id),
     count("SELECT COUNT(*) AS total FROM inventory_items WHERE organization_id=? AND active=1 AND quantity<=min_quantity",session.organization_id)
    ]);
-   const finance=await db.prepare("SELECT currency,SUM(CASE WHEN entry_type='income' THEN amount_minor ELSE 0 END) AS income_minor,SUM(CASE WHEN entry_type='expense' THEN amount_minor ELSE 0 END) AS expense_minor FROM finance_entries WHERE organization_id=? GROUP BY currency").all().catch(()=>({results:[]}));
+   const finance=await db.prepare("SELECT currency,SUM(CASE WHEN entry_type='income' THEN amount_minor ELSE 0 END) AS income_minor,SUM(CASE WHEN entry_type='expense' THEN amount_minor ELSE 0 END) AS expense_minor FROM finance_entries WHERE organization_id=? GROUP BY currency").bind(session.organization_id).all().catch(()=>({results:[]}));
    await audit(db,session.organization_id,session.user_id,"management_overview_read","organization",session.organization_id);
    return json({summary:{departments,activeUsers,departmentManagers,patients,openEncounters:encounters,pendingTasks,financeEntries,activeStaff:staff,openOperations:operations,lowStockItems:inventoryLow},finance:finance.results||[]});
   }
