@@ -26,12 +26,15 @@
 - پیکربندی: `wrangler.mahya-preview.jsonc`
 - دیتابیس آزمایشی: `habib-yar-org-test`
 - Migrationها: `migrations/0001` تا `migrations/0005`
+- راهنمای نمایش و پذیرش آزمایشی: [docs/MAHYA_DEMO_RUNBOOK.md](docs/MAHYA_DEMO_RUNBOOK.md)
 
 تمام تغییرات این مرحله در شاخهٔ آزمایشی نگهداری می‌شوند. شاخهٔ `main` و Worker اصلی/Production نباید بدون بازبینی و تأیید صریح تغییر کنند.
 
 ## بررسی خودکار فعلی
 
-Workflow امنیت و دسترسی، بررسی syntax فایل‌های JavaScript، پیکربندی Worker و تست‌های رمزنگاری و دسترسی را اجرا می‌کند. آخرین اجرای تأییدشده: [۳۰ تست موفق، بدون شکست](https://github.com/saidmannan/habib-yar-demo/actions/runs/51770877770).
+Workflow امنیت و دسترسی، بررسی syntax فایل‌های JavaScript، پیکربندی Worker و تست‌های رمزنگاری و دسترسی را اجرا می‌کند. آخرین اجراهای commit پیشین موفق بوده‌اند:
+- [اجرای تست امنیت و دسترسی](https://github.com/saidmannan/habib-yar-demo/actions/runs/51771835487)
+- [استقرار و بررسی سلامت Preview](https://github.com/saidmannan/habib-yar-demo/actions/runs/51771835531)
 
 ## موارد لازم پیش از استفادهٔ واقعی
 
