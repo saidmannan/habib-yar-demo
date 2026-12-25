@@ -446,3 +446,22 @@ test("inventory movement history joins items within the same organization", () =
   const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
   assert.ok(organization.includes("JOIN inventory_items i ON i.id=m.item_id AND i.organization_id=m.organization_id"));
 });
+
+ 
+test("public chat remains nested inside its public-view and chat-card containers", () => {
+  const marker = "const INDEX_HTML = ";
+  const start = worker.indexOf(marker);
+  const end = worker.indexOf(";\\nconst STYLES_CSS", start + marker.length);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const html = JSON.parse(worker.slice(start + marker.length, end));
+  const publicStart = html.indexOf('<div id="public-view">');
+  const chatStart = html.indexOf('<section class="chat-card"');
+  const messagesStart = html.indexOf('<div id="messages"');
+  const chatEnd = html.indexOf("</section>", chatStart);
+  const publicEnd = html.indexOf("</div>", chatEnd);
+  assert.ok(publicStart >= 0 && chatStart > publicStart);
+  assert.ok(messagesStart > chatStart && chatEnd > messagesStart);
+  assert.ok(publicEnd > chatEnd);
+  assert.ok(html.slice(publicStart, publicEnd).includes('id="messages"'));
+});
