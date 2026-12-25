@@ -550,12 +550,12 @@ test("patient search is tenant-scoped and uses keyed HMAC blind indexes", () => 
   assert.match(patientApi, /HAVING COUNT\(DISTINCT si\.token_hash\)=\?/);
   assert.match(patientApi, /LIMIT 20/);
 });
-\ntest("new patients and reception intakes write blind search indexes atomically", () => {
+test("new patients and reception intakes write blind search indexes atomically", () => {
   assert.match(patientApi, /patientSearchStatements\(db,env,session,patientId,identity,patientNumber\)/);
   assert.match(patientApi, /patientSearchStatements\(db,env,session,id,identity,patientNumber\)/);
   assert.match(patientApi, /\.\.\.searchIndexStatements/);
 });
-\ntest("appointment UI searches and selects a patient and can register a new one", () => {
+test("appointment UI searches and selects a patient and can register a new one", () => {
   assert.match(orgUi, /\/api\/org\/patients\/search\?q=/);
   assert.match(orgUi, /ثبت مریض جدید/);
   assert.match(orgUi, /\/api\/org\/reception\/intakes/);
