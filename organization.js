@@ -217,6 +217,50 @@ export async function handleOrganizationRequest(request,env){
   }
 
 
+
+  const operationalModules=new Set(["information","wards","equipment","general_services","public_relations"]);
+  const operationMatch=path.match(/^\/api\/org\/operations\/([a-z_]+)(?:\/([a-f0-9]{32}))?$/i);
+  if(operationMatch&&(method==="GET"||method==="POST"||method==="PATCH")){
+   const moduleCode=operationMatch[1],recordId=operationMatch[2]||null;
+   if(!operationalModules.has(moduleCode))return fail("این بخش برای ثبت عملیاتی آماده نشده است.",404);
+   const ownDepartment=session.organization_id+":"+moduleCode;
+   if(!canManage&&!(session.role==="department_manager"&&session.department_id===ownDepartment))return fail("دسترسی به ثبت‌های این بخش مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS organization_operation_records (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, module_code TEXT NOT NULL, title TEXT NOT NULL, details TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','pending','in_progress','completed','inactive')), metadata_json TEXT, created_by TEXT, updated_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS org_operation_records_lookup ON organization_operation_records(organization_id,module_code,status,updated_at DESC)").run();
+   if(method==="GET"){
+    const rows=await db.prepare("SELECT id,module_code,title,details,status,metadata_json,created_at,updated_at FROM organization_operation_records WHERE organization_id=? AND module_code=? ORDER BY updated_at DESC LIMIT 200").bind(session.organization_id,moduleCode).all();
+    return json({records:(rows.results||[]).map(row=>({...row,metadata:row.metadata_json?JSON.parse(row.metadata_json):{}}))});
+   }
+   if(method==="POST"){
+    const b=await bodyJson(request);
+    if(!validText(b.title,2,140)|| (b.details!==undefined&&(!validText(b.details,1,1000))))return fail("عنوان و توضیحات را درست وارد کنید.");
+    const allowedStatus=["active","pending","in_progress","completed","inactive"];
+    const status=b.status===undefined?(moduleCode==="public_relations"?"active":"pending"):b.status;
+    if(!allowedStatus.includes(status))return fail("وضعیت ثبت معتبر نیست.");
+    const metadata=b.metadata&&typeof b.metadata==="object"&&!Array.isArray(b.metadata)?b.metadata:{};
+    const metadataText=JSON.stringify(metadata);
+    if(metadataText.length>3000)return fail("معلومات تکمیلی بیش از حد طولانی است.");
+    const id=randomHex(16),createdAt=Date.now();
+    await db.prepare("INSERT INTO organization_operation_records (id,organization_id,module_code,title,details,status,metadata_json,created_by,updated_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,moduleCode,b.title.trim(),b.details?b.details.trim():null,status,metadataText,session.user_id,session.user_id,createdAt,createdAt).run();
+    await audit(db,session.organization_id,session.user_id,"operation_record_created","organization_record",id,session.department_id,{moduleCode,status});
+    return json({ok:true,id},201);
+   }
+   if(!recordId)return fail("شناسه ثبت معتبر نیست.");
+   const b=await bodyJson(request);
+   if(b.status!==undefined&&!["active","pending","in_progress","completed","inactive"].includes(b.status))return fail("وضعیت ثبت معتبر نیست.");
+   if(b.title!==undefined&&!validText(b.title,2,140))return fail("عنوان معتبر نیست.");
+   if(b.details!==undefined&&b.details!==null&&!validText(b.details,1,1000))return fail("توضیحات معتبر نیست.");
+   const sets=[],values=[];
+   for(const [field,column,max] of [["title","title",140],["details","details",1000],["status","status",0]]){
+    if(b[field]!==undefined){sets.push(column+"=?");values.push(field==="title"||field==="details"?(b[field]===null?null:b[field].trim()):b[field]);}
+   }
+   if(!sets.length)return fail("تغییری برای ثبت فرستاده نشده است.");
+   sets.push("updated_by=?","updated_at=?");values.push(session.user_id,Date.now(),recordId,session.organization_id,moduleCode);
+   const result=await db.prepare("UPDATE organization_operation_records SET "+sets.join(",")+" WHERE id=? AND organization_id=? AND module_code=?").bind(...values).run();
+   if(!result.meta?.changes)return fail("ثبت مورد نظر پیدا نشد.",404);
+   await audit(db,session.organization_id,session.user_id,"operation_record_updated","organization_record",recordId,session.department_id,{moduleCode,changedFields:Object.keys(b)});
+   return json({ok:true});
+  }
   const financeAccess=canManage||(session.role==="department_manager"&&session.department_id===session.organization_id+":finance");
   if(path.startsWith("/api/org/finance/")){
    if(!financeAccess)return fail("دسترسی به امور مالی مجاز نیست.",403);
