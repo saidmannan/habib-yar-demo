@@ -127,9 +127,11 @@ export async function handleOrganizationRequest(request,env){
    const current=await db.prepare("SELECT password_hash,password_salt,password_iterations FROM users WHERE id=? AND organization_id=? AND active=1").bind(session.user_id,session.organization_id).first();
    if(!current||!safeEqual(await passwordHash(b.currentPassword,current.password_salt,current.password_iterations),current.password_hash))return fail("رمز فعلی درست نیست.",401);
    const salt=randomHex(16),hash=await passwordHash(b.newPassword,salt),now=Date.now();
-   await db.prepare("UPDATE users SET password_hash=?,password_salt=?,password_iterations=?,must_change_password=0,updated_at=? WHERE id=?").bind(hash,salt,PBKDF2_ITERATIONS,now,session.user_id).run();
-   await db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(now,session.user_id).run();
-   await audit(db,session.organization_id,session.user_id,"password_changed","user",session.user_id);
+   await db.batch([
+    db.prepare("UPDATE users SET password_hash=?,password_salt=?,password_iterations=?,must_change_password=0,updated_at=? WHERE id=? AND organization_id=?").bind(hash,salt,PBKDF2_ITERATIONS,now,session.user_id,session.organization_id),
+    db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(now,session.user_id),
+    db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,created_at) SELECT ?,?,?,'user',?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND organization_id=? AND updated_at=?)").bind(session.organization_id,session.user_id,"password_changed",session.user_id,now,session.user_id,session.organization_id,now)
+   ]);
    return json({ok:true,message:"رمز تغییر کرد؛ لطفاً دوباره وارد شوید."},200,{"set-cookie":cookieHeader("",0)});
   }
   if(session.must_change_password)return fail("برای ادامه، ابتدا باید رمز موقت خود را تغییر دهید.",403);
@@ -151,10 +153,11 @@ export async function handleOrganizationRequest(request,env){
    if(!validText(b.username,3,50)||!validText(b.displayName,2,100)||!validText(b.password,12,128))return fail("نام، شناسه کاربری و رمز حداقل ۱۲ حرفی لازم است.");
    const id=randomHex(16),salt=randomHex(16),hash=await passwordHash(b.password,salt),now=Date.now();
    try{
-    await db.prepare("INSERT INTO users (id,organization_id,username,display_name,role,department_id,password_hash,password_salt,password_iterations,active,must_change_password,created_by,created_at,updated_at) VALUES (?,?,?,?,'general_manager',NULL,?,?,?,1,1,?,?,?)")
-      .bind(id,session.organization_id,b.username.trim().toLowerCase(),b.displayName.trim(),hash,salt,PBKDF2_ITERATIONS,session.user_id,now,now).run();
+    await db.batch([
+     db.prepare("INSERT INTO users (id,organization_id,username,display_name,role,department_id,password_hash,password_salt,password_iterations,active,must_change_password,created_by,created_at,updated_at) VALUES (?,?,?,?,'general_manager',NULL,?,?,?,1,1,?,?,?)").bind(id,session.organization_id,b.username.trim().toLowerCase(),b.displayName.trim(),hash,salt,PBKDF2_ITERATIONS,session.user_id,now,now),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,created_at) SELECT ?,?,?,'user',?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"general_manager_created",id,now,id,session.organization_id)
+    ]);
    }catch(e){if(String(e).includes("UNIQUE"))return fail("این شناسه قبلاً استفاده شده است.",409);throw e;}
-   await audit(db,session.organization_id,session.user_id,"general_manager_created","user",id);
    return json({ok:true,id},201);
   }
   const generalManagerMatch=path.match(/^\/api\/org\/general-managers\/([a-f0-9]+)$/);
@@ -171,10 +174,11 @@ export async function handleOrganizationRequest(request,env){
    if(b.displayName!==undefined){sets.push("display_name=?");vals.push(b.displayName.trim());}
    if(b.password!==undefined){const salt=randomHex(16),hash=await passwordHash(b.password,salt);sets.push("password_hash=?","password_salt=?","password_iterations=?","must_change_password=1");vals.push(hash,salt,PBKDF2_ITERATIONS);}
    if(!sets.length)return fail("هیچ تغییری فرستاده نشده است.");
-   sets.push("updated_at=?");vals.push(Date.now(),id,session.organization_id);
-   await db.prepare("UPDATE users SET "+sets.join(",")+" WHERE id=? AND organization_id=?").bind(...vals).run();
-   if(b.active===false||b.password!==undefined)await db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(Date.now(),id).run();
-   await audit(db,session.organization_id,session.user_id,"general_manager_updated","user",id,null,{active:b.active,passwordChanged:b.password!==undefined});
+   const changedAt=Date.now();sets.push("updated_at=?");vals.push(changedAt,id,session.organization_id);
+   const statements=[db.prepare("UPDATE users SET "+sets.join(",")+" WHERE id=? AND organization_id=? AND role='general_manager'").bind(...vals)];
+   if(b.active===false||b.password!==undefined)statements.push(db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(changedAt,id));
+   statements.push(db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,details_json,created_at) SELECT ?,?,?,'user',?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND organization_id=? AND role='general_manager' AND updated_at=?)").bind(session.organization_id,session.user_id,"general_manager_updated",id,JSON.stringify({active:b.active,passwordChanged:b.password!==undefined}),changedAt,id,session.organization_id,changedAt));
+   const changed=await db.batch(statements);if(!changed[0]?.meta?.changes)return fail("حساب مدیر عمومی تغییر نکرد؛ دوباره فهرست را تازه کنید.",409);
    return json({ok:true});
   }
 
@@ -191,9 +195,11 @@ export async function handleOrganizationRequest(request,env){
    if(!dept)return fail("بخش انتخاب‌شده معتبر نیست.");
    const id=randomHex(16),salt=randomHex(16),hash=await passwordHash(b.password,salt),now=Date.now();
    try{
-    await db.prepare("INSERT INTO users (id,organization_id,username,display_name,role,department_id,password_hash,password_salt,password_iterations,active,must_change_password,created_by,created_at,updated_at) VALUES (?,?,?,?, 'department_manager',?,?,?,?,1,1,?,?,?)").bind(id,session.organization_id,b.username.trim().toLowerCase(),b.displayName.trim(),b.departmentId,hash,salt,PBKDF2_ITERATIONS,session.user_id,now,now).run();
+    await db.batch([
+     db.prepare("INSERT INTO users (id,organization_id,username,display_name,role,department_id,password_hash,password_salt,password_iterations,active,must_change_password,created_by,created_at,updated_at) VALUES (?,?,?,?, 'department_manager',?,?,?,?,1,1,?,?,?)").bind(id,session.organization_id,b.username.trim().toLowerCase(),b.displayName.trim(),b.departmentId,hash,salt,PBKDF2_ITERATIONS,session.user_id,now,now),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,created_at) SELECT ?,?,?,'user',?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"department_manager_created",id,b.departmentId,now,id,session.organization_id)
+    ]);
    }catch(e){if(String(e).includes("UNIQUE"))return fail("این شناسه قبلاً استفاده شده است.",409);throw e;}
-   await audit(db,session.organization_id,session.user_id,"department_manager_created","user",id,b.departmentId);
    return json({ok:true,id},201);
   }
   const match=path.match(/^\/api\/org\/users\/([a-f0-9]+)$/);
@@ -216,10 +222,11 @@ export async function handleOrganizationRequest(request,env){
    if(b.departmentId!==undefined){sets.push("department_id=?");vals.push(b.departmentId);}
    if(b.password!==undefined){const salt=randomHex(16),hash=await passwordHash(b.password,salt);sets.push("password_hash=?","password_salt=?","password_iterations=?","must_change_password=1");vals.push(hash,salt,PBKDF2_ITERATIONS);}
    if(!sets.length)return fail("هیچ تغییری فرستاده نشده است.");
-   sets.push("updated_at=?");vals.push(Date.now(),id,session.organization_id);
-   await db.prepare("UPDATE users SET "+sets.join(",")+" WHERE id=? AND organization_id=?").bind(...vals).run();
-   if(b.active===false||b.password!==undefined||b.departmentId!==undefined)await db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(Date.now(),id).run();
-   await audit(db,session.organization_id,session.user_id,"department_manager_updated","user",id,target.department_id,{active:b.active,passwordChanged:b.password!==undefined,displayNameChanged:b.displayName!==undefined});
+   const changedAt=Date.now();sets.push("updated_at=?");vals.push(changedAt,id,session.organization_id);
+   const statements=[db.prepare("UPDATE users SET "+sets.join(",")+" WHERE id=? AND organization_id=? AND role='department_manager'").bind(...vals)];
+   if(b.active===false||b.password!==undefined||b.departmentId!==undefined)statements.push(db.prepare("UPDATE management_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").bind(changedAt,id));
+   statements.push(db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'user',?,?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND organization_id=? AND role='department_manager' AND updated_at=?)").bind(session.organization_id,session.user_id,"department_manager_updated",id,target.department_id,JSON.stringify({active:b.active,passwordChanged:b.password!==undefined,displayNameChanged:b.displayName!==undefined}),changedAt,id,session.organization_id,changedAt));
+   const changed=await db.batch(statements);if(!changed[0]?.meta?.changes)return fail("حساب مدیر بخش تغییر نکرد؛ دوباره فهرست را تازه کنید.",409);
    return json({ok:true});
   }
 
@@ -619,9 +626,12 @@ export async function handleOrganizationRequest(request,env){
    if(match&&method==="PATCH"){
     const b=await bodyJson(request);
     if(!["confirmed","completed","cancelled"].includes(b.status))return fail("وضعیت نوبت معتبر نیست.");
-    const result=await db.prepare("UPDATE doctor_appointments SET status=?,updated_at=? WHERE id=? AND organization_id=? AND (?=1 OR EXISTS(SELECT 1 FROM patients p WHERE p.id=doctor_appointments.patient_id AND p.organization_id=doctor_appointments.organization_id AND ((?=1 AND p.created_by=?) OR EXISTS(SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS(SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?))))").bind(b.status,Date.now(),match[1],session.organization_id,canManage?1:0,session.department_id===receptionId?1:0,session.user_id,session.department_id,session.user_id,Date.now()).run();
-    if(!result.meta?.changes)return fail("نوبت پیدا نشد.",404);
-    await audit(db,session.organization_id,session.user_id,"appointment_status_changed","appointment",match[1],session.department_id,{status:b.status});
+    const changedAt=Date.now();
+    const result=await db.batch([
+     db.prepare("UPDATE doctor_appointments SET status=?,updated_at=? WHERE id=? AND organization_id=? AND (?=1 OR EXISTS(SELECT 1 FROM patients p WHERE p.id=doctor_appointments.patient_id AND p.organization_id=doctor_appointments.organization_id AND ((?=1 AND p.created_by=?) OR EXISTS(SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS(SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?))))").bind(b.status,changedAt,match[1],session.organization_id,canManage?1:0,session.department_id===receptionId?1:0,session.user_id,session.department_id,session.user_id,Date.now()),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'appointment',?,?,?,? WHERE EXISTS (SELECT 1 FROM doctor_appointments WHERE id=? AND organization_id=? AND updated_at=? AND status=?)").bind(session.organization_id,session.user_id,"appointment_status_changed",match[1],session.department_id,JSON.stringify({status:b.status}),changedAt,match[1],session.organization_id,changedAt,b.status)
+    ]);
+    if(!result[0]?.meta?.changes)return fail("نوبت پیدا نشد.",404);
     return json({ok:true});
    }
    return fail("مسیر نوبت‌دهی پیدا نشد.",404);
