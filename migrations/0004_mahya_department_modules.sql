@@ -130,6 +130,33 @@ CREATE TABLE IF NOT EXISTS doctor_appointments (
 );
 CREATE INDEX IF NOT EXISTS doctor_appointments_org_date ON doctor_appointments(organization_id,scheduled_at,status);
 
+CREATE TABLE IF NOT EXISTS hr_attendance (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  staff_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('present','absent','late','leave')),
+  note TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE(organization_id,staff_id,work_date)
+);
+CREATE INDEX IF NOT EXISTS hr_attendance_org_date ON hr_attendance(organization_id,work_date DESC);
+CREATE TABLE IF NOT EXISTS hr_leave_requests (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  staff_id TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+  created_by TEXT,
+  reviewed_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hr_leaves_org_status ON hr_leave_requests(organization_id,status,start_date);
+
 CREATE TABLE IF NOT EXISTS doctor_schedules (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL,
