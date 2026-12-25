@@ -221,6 +221,13 @@ export async function handleOrganizationRequest(request,env){
 
 
 
+
+  if(path==="/api/org/audit-logs"&&method==="GET"){
+   if(!canManage)return fail("فقط مالک و مدیر عمومی می‌توانند گزارش رویدادها را ببینند.",403);
+   const limit=Math.min(200,Math.max(1,Number(url.searchParams.get("limit")||100)));
+   const rows=await db.prepare("SELECT a.id,a.actor_user_id,u.display_name AS actor_name,a.action,a.target_type,a.target_id,a.department_id,d.name AS department_name,a.created_at FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id AND u.organization_id=a.organization_id LEFT JOIN departments d ON d.id=a.department_id AND d.organization_id=a.organization_id WHERE a.organization_id=? ORDER BY a.created_at DESC LIMIT ?").bind(session.organization_id,limit).all();
+   return json({events:rows.results||[]});
+  }
   if(path==="/api/org/reports/overview"&&method==="GET"){
    if(!canManage)return fail("فقط مالک و مدیر عمومی می‌توانند گزارش کلی سازمان را ببینند.",403);
    const count=async(sql,...values)=>{try{const row=await db.prepare(sql).bind(...values).first();return Number(row?.total||0);}catch(_){return null;}};
