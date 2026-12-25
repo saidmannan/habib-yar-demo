@@ -525,6 +525,7 @@ export async function handleOrganizationRequest(request,env){
     const statements=[db.prepare("INSERT INTO pharmacy_items (id,organization_id,department_id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,pharmacyId,b.name.trim(),validText(b.form,1,80)?b.form.trim():null,b.unit.trim(),validText(b.batchNumber,1,80)?b.batchNumber.trim():null,b.expiryDate||null,quantity,minimum,session.user_id,now,now)];
     if(quantity>0)statements.push(db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now));
     await db.batch(statements);
+    await audit(db,session.organization_id,session.user_id,"pharmacy_item_created","pharmacy_item",id,pharmacyId);
     return json({ok:true,id},201);
    }
    const movement=path.match(/^\/api\/org\/pharmacy\/items\/([a-f0-9]{32})\/movements$/i);
