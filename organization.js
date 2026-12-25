@@ -63,7 +63,7 @@ async function clearLoginFailures(db, keys) {
 }
 async function getSession(req,env){
  const token=cookieValue(req);if(!token||!env.ORG_DB)return null;
- return await env.ORG_DB.prepare("SELECT s.id_hash,s.user_id,s.organization_id,u.username,u.display_name,u.role,u.department_id,u.active,u.must_change_password,o.name AS organization_name,o.status AS organization_status FROM management_sessions s JOIN users u ON u.id=s.user_id JOIN organizations o ON o.id=s.organization_id WHERE s.id_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.active=1 AND o.status='active' LIMIT 1").bind(await sha256(token),Date.now()).first();
+ return await env.ORG_DB.prepare("SELECT s.id_hash,s.user_id,s.organization_id,u.username,u.display_name,u.role,u.department_id,u.active,u.must_change_password,o.name AS organization_name,o.status AS organization_status FROM management_sessions s JOIN users u ON u.id=s.user_id JOIN organizations o ON o.id=s.organization_id LEFT JOIN departments d ON d.id=u.department_id AND d.organization_id=u.organization_id WHERE s.id_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.active=1 AND o.status='active' AND (u.role<>'department_manager' OR d.active=1) LIMIT 1").bind(await sha256(token),Date.now()).first();
 }
 export async function handleOrganizationRequest(request,env){
  const url=new URL(request.url),path=url.pathname,method=request.method;
@@ -75,7 +75,12 @@ export async function handleOrganizationRequest(request,env){
   if(path==="/api/org/bootstrap"&&method==="POST"){
    if(!env.ORG_BOOTSTRAP_SECRET||!env.ORG_ID||!env.ORG_NAME)return fail("تنظیمات اولیه سازمان در Secrets/Variables کامل نیست.",503);
    const b=await bodyJson(request);
-   if(!safeEqual(b.bootstrapSecret,env.ORG_BOOTSTRAP_SECRET))return fail("کلید راه‌اندازی نادرست است.",403);
+   const bootstrapKeys=await loginRateKeys(request,env.ORG_ID,"bootstrap");
+   await ensureLoginRateTable(db);
+   const bootstrapNow=Date.now();
+   if(await isLoginBlocked(db,bootstrapKeys,bootstrapNow))return fail("تلاش‌های راه‌اندازی بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره کوشش کنید.",429,{"retry-after":"900"});
+   if(!safeEqual(b.bootstrapSecret,env.ORG_BOOTSTRAP_SECRET)){await recordLoginFailure(db,bootstrapKeys,bootstrapNow);return fail("کلید راه‌اندازی نادرست است.",403);}
+   await clearLoginFailures(db,bootstrapKeys);
    if(!validText(b.username,3,50)||!validText(b.displayName,2,100)||!validText(b.password,12,128))return fail("نام کاربری، نام نمایشی یا رمز عبور معتبر نیست؛ رمز باید حداقل ۱۲ حرف باشد.");
    const exists=await db.prepare("SELECT id FROM users WHERE organization_id=? LIMIT 1").bind(env.ORG_ID).first();
    if(exists)return fail("حساب مالک قبلاً ساخته شده؛ راه‌اندازی دوباره مجاز نیست.",409);
