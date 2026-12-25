@@ -39,7 +39,7 @@
         '<input id="new-general-password" type="password" minlength="12" maxlength="128" placeholder="رمز موقت؛ حداقل ۱۲ حرف" required>'+
         '<button type="submit">ایجاد حساب مدیر عمومی</button></form>'+
         '<div id="org-general-managers-list" style="display:grid;gap:7px"></div>';
-      panel.appendChild(general);
+      $("org-user-settings").appendChild(general);
     }
     orgView.appendChild(panel);
     $("org-create-user").addEventListener("submit",createManager);
