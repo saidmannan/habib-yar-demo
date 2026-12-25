@@ -576,7 +576,10 @@ export async function handleOrganizationRequest(request,env){
     const allowed=await db.prepare("SELECT id FROM patients p WHERE p.id=? AND p.organization_id=? AND ((?='reception' AND p.created_by=?) OR EXISTS(SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS(SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?))").bind(patient.id,session.organization_id,session.department_id===receptionId?"reception":"",session.user_id,session.department_id,session.user_id,Date.now()).first();
     if(!allowed)return fail("به این پرونده برای نوبت‌دهی دسترسی ندارید.",403);
     const id=randomHex(16),now=Date.now();
-    const inserted=await db.prepare("INSERT INTO doctor_appointments (id,organization_id,patient_id,doctor_name,scheduled_at,status,created_by,created_at,updated_at) SELECT ?,?,?,?,?, 'pending',?,?,? WHERE NOT EXISTS (SELECT 1 FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed'))").bind(id,session.organization_id,patient.id,doctorName,scheduledAt,session.user_id,now,now,session.organization_id,doctorName,scheduledAt).run();
+    let inserted;
+    try{
+     inserted=await db.prepare("INSERT INTO doctor_appointments (id,organization_id,patient_id,doctor_name,scheduled_at,status,created_by,created_at,updated_at) SELECT ?,?,?,?,?, 'pending',?,?,? WHERE NOT EXISTS (SELECT 1 FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed'))").bind(id,session.organization_id,patient.id,doctorName,scheduledAt,session.user_id,now,now,session.organization_id,doctorName,scheduledAt).run();
+    }catch(error){if(String(error).includes("UNIQUE"))return fail("این زمان برای داکتر قبلاً رزرو شده است؛ زمان دیگری انتخاب کنید.",409);throw error;}
     if(!inserted.meta?.changes)return fail("این زمان برای داکتر قبلاً رزرو شده است؛ زمان دیگری انتخاب کنید.",409);
     await audit(db,session.organization_id,session.user_id,"appointment_created","appointment",id,session.department_id,{scheduledAt});
     return json({ok:true,id},201);
