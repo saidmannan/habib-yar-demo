@@ -465,3 +465,29 @@ test("public chat remains nested inside its public-view and chat-card containers
   assert.ok(publicEnd > chatEnd);
   assert.ok(html.slice(publicStart, publicEnd).includes('id="messages"'));
 });
+
+test("organization AI conversations are private to the authenticated account and tenant", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const start = organization.indexOf("// Private durable AI conversations");
+  const end = organization.indexOf("const patientResponse =", start);
+  assert.notEqual(start, -1);
+  const chat = organization.slice(start, end);
+  assert.match(chat, /FROM org_chat_conversations c WHERE organization_id=\? AND user_id=\?/);
+  assert.match(chat, /WHERE id=\? AND organization_id=\? AND user_id=\?/);
+  assert.match(chat, /FROM org_chat_messages WHERE conversation_id=\? AND organization_id=\? AND user_id=\?/);
+  assert.match(chat, /INSERT INTO org_chat_messages/);
+  assert.match(chat, /DELETE FROM org_chat_conversations WHERE id=\? AND organization_id=\? AND user_id=\?/);
+  assert.match(chat, /if\(!owner\)return fail\("گفتگو پیدا نشد یا به حساب شما تعلق ندارد\.",404\)/);
+});
+
+test("AI chat keeps a durable transcript and periodically refreshes a bounded memory summary", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../migrations/0007_mahya_chat_memory.sql", import.meta.url), "utf8");
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS org_chat_conversations/);
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS org_chat_messages/);
+  assert.match(migration, /ON DELETE CASCADE/);
+  assert.match(migration, /memory_summary TEXT NOT NULL DEFAULT ''/);
+  assert.match(organization, /SELECT COUNT\(\*\) AS total FROM org_chat_messages/);
+  assert.match(organization, /summary_message_count/);
+  assert.match(organization, /خلاصه فشرده و دقیق حافظه این گفتگو/);
+});
