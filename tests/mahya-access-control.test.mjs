@@ -440,3 +440,9 @@ test("appointment status changes follow pending-confirmed-completed and cancella
   assert.match(route, /scheduledAt%60000!==0/);
   assert.match(organization, /catch\(_error\)\{return fail\("در پردازش درخواست سازمانی خطای داخلی رخ داد/);
 });
+
+
+test("inventory movement history joins items within the same organization", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  assert.ok(organization.includes("JOIN inventory_items i ON i.id=m.item_id AND i.organization_id=m.organization_id"));
+});
