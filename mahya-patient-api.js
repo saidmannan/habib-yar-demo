@@ -27,6 +27,7 @@ async function hasGrant(db, session, patientId) {
 }
 
 async function canAccessPatient(db, session, patientId) {
+  if (session.role === "owner") return true;
   const grant = await hasGrant(db, session, patientId);
   if (grant) return true;
   // Creator-based access is limited to the active reception department.
@@ -179,13 +180,13 @@ export async function handlePatientApi(request, env, session, helpers) {
   }
 
   if (patientMatch && method === "GET" && !patientMatch[1]) {
-    if (session.role !== "department_manager") return fail("برای دیدن فهرست مریضان باید حساب مدیر بخش داشته باشید.", 403);
+    if (!["department_manager", "owner"].includes(session.role)) return fail("برای دیدن فهرست مریضان اجازه کافی ندارید.", 403);
     const rows = await db.prepare(
-      "SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at,p.created_by FROM patients p WHERE p.organization_id=? AND (EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?) OR (?='reception' AND p.created_by=?) OR EXISTS (SELECT 1 FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id WHERE e.patient_id=p.id AND wt.organization_id=p.organization_id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY p.created_at DESC LIMIT 50"
-    ).bind(session.organization_id, session.department_id, session.user_id, now(), code, code === "reception" ? session.user_id : null, session.department_id).all();
+      "SELECT p.id,p.patient_number,p.identity_ciphertext,p.created_at,p.created_by FROM patients p WHERE p.organization_id=? AND (?=1 OR EXISTS (SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS (SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?) OR (?='reception' AND p.created_by=?) OR EXISTS (SELECT 1 FROM workflow_tasks wt JOIN patient_encounters e ON e.id=wt.encounter_id AND e.organization_id=wt.organization_id WHERE e.patient_id=p.id AND wt.organization_id=p.organization_id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY p.created_at DESC LIMIT 50"
+    ).bind(session.organization_id, session.role === "owner" ? 1 : 0, session.department_id, session.user_id, now(), code, code === "reception" ? session.user_id : null, session.department_id).all();
     const patients = [];
     for (const row of rows.results || []) {
-      const direct = (code === "reception" && row.created_by === session.user_id) || !!(await db.prepare(
+      const direct = session.role === "owner" || (code === "reception" && row.created_by === session.user_id) || !!(await db.prepare(
         "SELECT id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND assigned_department_id=? LIMIT 1"
       ).bind(session.organization_id, row.id, session.department_id).first());
       const identity = await readIdentity(row, env, session);
@@ -206,11 +207,11 @@ export async function handlePatientApi(request, env, session, helpers) {
     const granted = await hasGrant(db, session, patientId);
     const encounterRows = await db.prepare(
       "SELECT id,encounter_number,encounter_type,status,chief_complaint_ciphertext,encryption_key_version,opened_at,closed_at,assigned_department_id FROM patient_encounters WHERE organization_id=? AND patient_id=? AND (?=1 OR assigned_department_id=? OR EXISTS (SELECT 1 FROM workflow_tasks wt WHERE wt.organization_id=patient_encounters.organization_id AND wt.encounter_id=patient_encounters.id AND wt.target_department_id=? AND wt.status NOT IN ('cancelled','rejected'))) ORDER BY opened_at DESC LIMIT 100"
-    ).bind(session.organization_id, patientId, granted ? 1 : 0, session.department_id || "", session.department_id || "").all();
+    ).bind(session.organization_id, patientId, granted || session.role === "owner" ? 1 : 0, session.department_id || "", session.department_id || "").all();
     const encounters = [];
     for (const row of encounterRows.results || []) {
       let chiefComplaint = null;
-      if (row.chief_complaint_ciphertext && (granted || row.assigned_department_id === session.department_id)) {
+      if (row.chief_complaint_ciphertext && (granted || session.role === "owner" || row.assigned_department_id === session.department_id)) {
         chiefComplaint = await decryptPatientPayload(
           row.chief_complaint_ciphertext, env,
           encryptionContext(session, row.id, "encounter_chief_complaint")
@@ -222,7 +223,7 @@ export async function handlePatientApi(request, env, session, helpers) {
       });
     }
     const identity = await readIdentity(patient, env, session);
-    const directAccess = (code === "reception" && patient.created_by === session.user_id) || (encounterRows.results || []).some(row => row.assigned_department_id === session.department_id);
+    const directAccess = session.role === "owner" || (code === "reception" && patient.created_by === session.user_id) || (encounterRows.results || []).some(row => row.assigned_department_id === session.department_id);
     const visibleIdentity = directAccess ? identity : { fullName: identity.fullName };
     await audit(db, session.organization_id, session.user_id, "patient_record_read", "patient", patientId, session.department_id);
     return json({ patient: { id: patient.id, patientNumber: patient.patient_number, createdAt: patient.created_at, ...visibleIdentity }, encounters });
