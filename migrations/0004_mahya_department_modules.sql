@@ -35,6 +35,35 @@ CREATE TABLE IF NOT EXISTS finance_entries (
 );
 CREATE INDEX IF NOT EXISTS finance_entries_org_created ON finance_entries(organization_id,created_at DESC);
 
+CREATE TABLE IF NOT EXISTS finance_invoices (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  invoice_number TEXT NOT NULL,
+  patient_id TEXT,
+  category TEXT NOT NULL,
+  total_minor INTEGER NOT NULL CHECK(total_minor>0),
+  currency TEXT NOT NULL CHECK(currency IN ('AFN','USD')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','partial','paid','cancelled')),
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE(organization_id,invoice_number)
+);
+CREATE TABLE IF NOT EXISTS finance_payments (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL CHECK(amount_minor>0),
+  currency TEXT NOT NULL CHECK(currency IN ('AFN','USD')),
+  method TEXT NOT NULL CHECK(method IN ('cash','transfer','card')),
+  reference TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY(invoice_id) REFERENCES finance_invoices(id),
+  FOREIGN KEY(account_id) REFERENCES finance_accounts(id)
+);
+CREATE INDEX IF NOT EXISTS finance_invoices_org_date ON finance_invoices(organization_id,created_at DESC);
+
 CREATE TABLE IF NOT EXISTS inventory_items (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL,
