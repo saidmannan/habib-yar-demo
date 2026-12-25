@@ -358,6 +358,37 @@ export async function handleOrganizationRequest(request,env){
    return fail("مسیر مالی پیدا نشد.",404);
   }
 
+
+  if(path.startsWith("/api/org/wards/beds")){
+   const wardsId=session.organization_id+":wards";
+   if(!canManage&&!(session.role==="department_manager"&&session.department_id===wardsId))return fail("دسترسی به مدیریت بسترها مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS ward_beds (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,ward_name TEXT NOT NULL,room_number TEXT NOT NULL,bed_number TEXT NOT NULL,bed_type TEXT,status TEXT NOT NULL DEFAULT 'vacant' CHECK(status IN ('vacant','occupied','maintenance')),notes TEXT,created_by TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(organization_id,ward_name,room_number,bed_number))").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS ward_beds_org_status ON ward_beds(organization_id,status,ward_name)").run();
+   if(path==="/api/org/wards/beds"&&method==="GET"){
+    const rows=await db.prepare("SELECT id,ward_name,room_number,bed_number,bed_type,status,notes,created_at,updated_at FROM ward_beds WHERE organization_id=? ORDER BY ward_name,room_number,bed_number").bind(session.organization_id).all();
+    return json({beds:rows.results||[]});
+   }
+   if(path==="/api/org/wards/beds"&&method==="POST"){
+    const b=await bodyJson(request);
+    if(!validText(b.wardName,2,100)||!validText(b.roomNumber,1,30)||!validText(b.bedNumber,1,30))return fail("نام بخش، شماره اتاق و شماره بستر را وارد کنید.");
+    if(b.status!==undefined&&!["vacant","maintenance"].includes(b.status))return fail("بستر هنگام ایجاد فقط خالی یا در حالت ترمیم ثبت می‌شود.");
+    const id=randomHex(16),now=Date.now();
+    try{await db.prepare("INSERT INTO ward_beds (id,organization_id,ward_name,room_number,bed_number,bed_type,status,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,b.wardName.trim(),b.roomNumber.trim(),b.bedNumber.trim(),validText(b.bedType,1,60)?b.bedType.trim():null,b.status||"vacant",validText(b.notes,1,300)?b.notes.trim():null,session.user_id,now,now).run();}
+    catch(e){if(String(e).includes("UNIQUE"))return fail("این بستر قبلاً ثبت شده است.",409);throw e;}
+    await audit(db,session.organization_id,session.user_id,"ward_bed_created","ward_bed",id,wardsId);
+    return json({ok:true,id},201);
+   }
+   const bedMatch=path.match(/^\\/api\\/org\\/wards\\/beds\\/([a-f0-9]{32})$/i);
+   if(bedMatch&&method==="PATCH"){
+    const b=await bodyJson(request);
+    if(!["vacant","occupied","maintenance"].includes(b.status))return fail("وضعیت بستر معتبر نیست.");
+    const result=await db.prepare("UPDATE ward_beds SET status=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.status,Date.now(),bedMatch[1],session.organization_id).run();
+    if(!result.meta?.changes)return fail("بستر پیدا نشد.",404);
+    await audit(db,session.organization_id,session.user_id,"ward_bed_status_changed","ward_bed",bedMatch[1],wardsId,{status:b.status});
+    return json({ok:true});
+   }
+   return fail("مسیر بسترها پیدا نشد.",404);
+  }
   if(path.startsWith("/api/org/pharmacy/")){
    const pharmacyId=session.organization_id+":pharmacy";
    if(!canManage&&!(session.role==="department_manager"&&session.department_id===pharmacyId))return fail("دسترسی به مدیریت دواخانه مجاز نیست.",403);
