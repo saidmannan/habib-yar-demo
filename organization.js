@@ -248,34 +248,41 @@ export async function handleOrganizationRequest(request,env){
 
   if(path==="/api/org/audit-logs"&&method==="GET"){
    if(!canManage)return fail("فقط مالک و مدیر عمومی می‌توانند گزارش رویدادها را ببینند.",403);
-   const limit=Math.min(200,Math.max(1,Number(url.searchParams.get("limit")||100)));
+   const requestedLimit=Number.parseInt(url.searchParams.get("limit")||"100",10);
+   const limit=Number.isFinite(requestedLimit)?Math.min(200,Math.max(1,requestedLimit)):100;
    const rows=await db.prepare("SELECT a.id,a.actor_user_id,u.display_name AS actor_name,a.action,a.target_type,a.target_id,a.department_id,d.name AS department_name,a.created_at FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id AND u.organization_id=a.organization_id LEFT JOIN departments d ON d.id=a.department_id AND d.organization_id=a.organization_id WHERE a.organization_id=? ORDER BY a.created_at DESC LIMIT ?").bind(session.organization_id,limit).all();
    return json({events:rows.results||[]});
   }
   if(path==="/api/org/reports/overview"&&method==="GET"){
    if(!canManage)return fail("فقط مالک و مدیر عمومی می‌توانند گزارش کلی سازمان را ببینند.",403);
-   const count=async(sql,...values)=>{try{const row=await db.prepare(sql).bind(...values).first();return Number(row?.total||0);}catch(_){return null;}};
-   const [departments,activeUsers,departmentManagers,patients,encounters,pendingTasks,financeEntries,staff,operations,inventoryLow,pendingAppointments,totalBeds,occupiedBeds,pharmacyLow,expiredMedicines,activeSchedules]=await Promise.all([
-    count("SELECT COUNT(*) AS total FROM departments WHERE organization_id=? AND active=1",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM users WHERE organization_id=? AND active=1",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM users WHERE organization_id=? AND role='department_manager' AND active=1",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM patients WHERE organization_id=?",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM patient_encounters WHERE organization_id=? AND status IN ('open','in_progress','waiting')",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM workflow_tasks WHERE organization_id=? AND status IN ('pending','accepted','in_progress','awaiting_approval')",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM finance_entries WHERE organization_id=?",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM hr_staff_records WHERE organization_id=? AND status='active'",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM organization_operation_records WHERE organization_id=? AND status IN ('pending','in_progress')",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM inventory_items WHERE organization_id=? AND active=1 AND quantity<=min_quantity",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM doctor_appointments WHERE organization_id=? AND status='pending'",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM ward_beds WHERE organization_id=?",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM ward_beds WHERE organization_id=? AND status='occupied'",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM pharmacy_items WHERE organization_id=? AND active=1 AND quantity<=min_quantity",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM pharmacy_items WHERE organization_id=? AND active=1 AND expiry_date IS NOT NULL AND expiry_date<date('now')",session.organization_id),
-    count("SELECT COUNT(*) AS total FROM doctor_schedules WHERE organization_id=? AND active=1",session.organization_id)
-   ]);
-   const finance=await db.prepare("SELECT currency,SUM(CASE WHEN entry_type='income' THEN amount_minor ELSE 0 END) AS income_minor,SUM(CASE WHEN entry_type='expense' THEN amount_minor ELSE 0 END) AS expense_minor FROM finance_entries WHERE organization_id=? GROUP BY currency").bind(session.organization_id).all().catch(()=>({results:[]}));
+   let report;
+   try{
+    const count=async(sql,...values)=>{const row=await db.prepare(sql).bind(...values).first();return Number(row?.total||0);};
+    const [departments,activeUsers,departmentManagers,patients,encounters,pendingTasks,financeEntries,staff,operations,inventoryLow,pendingAppointments,totalBeds,occupiedBeds,pharmacyLow,expiredMedicines,activeSchedules]=await Promise.all([
+     count("SELECT COUNT(*) AS total FROM departments WHERE organization_id=? AND active=1",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM users WHERE organization_id=? AND active=1",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM users WHERE organization_id=? AND role='department_manager' AND active=1",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM patients WHERE organization_id=?",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM patient_encounters WHERE organization_id=? AND status IN ('open','in_progress','waiting')",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM workflow_tasks WHERE organization_id=? AND status IN ('pending','accepted','in_progress','awaiting_approval')",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM finance_entries WHERE organization_id=?",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM hr_staff_records WHERE organization_id=? AND status='active'",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM organization_operation_records WHERE organization_id=? AND status IN ('pending','in_progress')",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM inventory_items WHERE organization_id=? AND active=1 AND quantity<=min_quantity",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM doctor_appointments WHERE organization_id=? AND status='pending'",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM ward_beds WHERE organization_id=?",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM ward_beds WHERE organization_id=? AND status='occupied'",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM pharmacy_items WHERE organization_id=? AND active=1 AND quantity<=min_quantity",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM pharmacy_items WHERE organization_id=? AND active=1 AND expiry_date IS NOT NULL AND expiry_date<date('now')",session.organization_id),
+     count("SELECT COUNT(*) AS total FROM doctor_schedules WHERE organization_id=? AND active=1",session.organization_id)
+    ]);
+    const finance=await db.prepare("SELECT currency,SUM(CASE WHEN entry_type='income' THEN amount_minor ELSE 0 END) AS income_minor,SUM(CASE WHEN entry_type='expense' THEN amount_minor ELSE 0 END) AS expense_minor FROM finance_entries WHERE organization_id=? GROUP BY currency").bind(session.organization_id).all();
+    report={summary:{departments,activeUsers,departmentManagers,patients,openEncounters:encounters,pendingTasks,financeEntries,activeStaff:staff,openOperations:operations,lowStockItems:inventoryLow,pendingAppointments,totalBeds,occupiedBeds,pharmacyLowStock:pharmacyLow,expiredMedicines,activeDoctorSchedules:activeSchedules},finance:finance.results||[]};
+   }catch(_){
+    return fail("گزارش مدیریتی کامل نیست؛ یکی از ماژول‌ها یا جدول‌های مورد نیاز آماده نیست. پس از بررسی پایگاه داده دوباره کوشش کنید.",503);
+   }
    await audit(db,session.organization_id,session.user_id,"management_overview_read","organization",session.organization_id);
-   return json({summary:{departments,activeUsers,departmentManagers,patients,openEncounters:encounters,pendingTasks,financeEntries,activeStaff:staff,openOperations:operations,lowStockItems:inventoryLow,pendingAppointments,totalBeds,occupiedBeds,pharmacyLowStock:pharmacyLow,expiredMedicines,activeDoctorSchedules:activeSchedules},finance:finance.results||[]});
+   return json(report);
   }
 
   if(path.startsWith("/api/org/hr/attendance")||path.startsWith("/api/org/hr/leaves")){
