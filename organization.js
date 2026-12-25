@@ -522,9 +522,9 @@ export async function handleOrganizationRequest(request,env){
     if(!validText(b.name,2,140)||!validText(b.unit,1,30)||!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<0||minimum<0||quantity>10000000||minimum>10000000)return fail("نام دوا، واحد و مقدار موجودی را درست وارد کنید.");
     if(b.expiryDate!==undefined&&b.expiryDate!==""&&!validDateOnly(b.expiryDate))return fail("تاریخ انقضا باید به شکل سال-ماه-روز باشد.");
     const id=randomHex(16),now=Date.now();
-    await db.prepare("INSERT INTO pharmacy_items (id,organization_id,department_id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,pharmacyId,b.name.trim(),validText(b.form,1,80)?b.form.trim():null,b.unit.trim(),validText(b.batchNumber,1,80)?b.batchNumber.trim():null,b.expiryDate||null,quantity,minimum,session.user_id,now,now).run();
-    if(quantity>0)await db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now).run();
-    await audit(db,session.organization_id,session.user_id,"pharmacy_item_created","pharmacy_item",id,pharmacyId);
+    const statements=[db.prepare("INSERT INTO pharmacy_items (id,organization_id,department_id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,pharmacyId,b.name.trim(),validText(b.form,1,80)?b.form.trim():null,b.unit.trim(),validText(b.batchNumber,1,80)?b.batchNumber.trim():null,b.expiryDate||null,quantity,minimum,session.user_id,now,now)];
+    if(quantity>0)statements.push(db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now));
+    await db.batch(statements);
     return json({ok:true,id},201);
    }
    const movement=path.match(/^\/api\/org\/pharmacy\/items\/([a-f0-9]{32})\/movements$/i);
@@ -534,11 +534,13 @@ export async function handleOrganizationRequest(request,env){
     const item=await db.prepare("SELECT id,quantity FROM pharmacy_items WHERE id=? AND organization_id=? AND department_id=? AND active=1").bind(movement[1],session.organization_id,pharmacyId).first();
     if(!item)return fail("قلم دوا پیدا نشد.",404);
     const now=Date.now();
-    const updated=await db.prepare("UPDATE pharmacy_items SET quantity=CASE WHEN ?='in' THEN quantity+? ELSE quantity-? END,updated_at=? WHERE id=? AND organization_id=? AND department_id=? AND active=1 AND (?='in' OR quantity>=?)").bind(b.type,amount,amount,now,item.id,session.organization_id,pharmacyId,b.type,amount).run();
-    if(!updated.meta?.changes)return fail("موجودی دوا تغییر کرده یا برای خروج کافی نیست؛ فهرست را تازه کنید.",409);
+    const movementId=randomHex(16);
+    const batch=await db.batch([
+     db.prepare("UPDATE pharmacy_items SET quantity=CASE WHEN ?='in' THEN quantity+? ELSE quantity-? END,updated_at=? WHERE id=? AND organization_id=? AND department_id=? AND active=1 AND (?='in' OR quantity>=?)").bind(b.type,amount,amount,now,item.id,session.organization_id,pharmacyId,b.type,amount),
+     db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) SELECT ?,?,?,?,?,?,?,? WHERE changes()>0").bind(movementId,session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now)
+    ]);
+    if(!batch[0]?.meta?.changes)return fail("موجودی دوا تغییر کرده یا برای خروج کافی نیست؛ فهرست را تازه کنید.",409);
     const current=await db.prepare("SELECT quantity FROM pharmacy_items WHERE id=? AND organization_id=?").bind(item.id,session.organization_id).first();
-    await db.prepare("INSERT INTO pharmacy_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now).run();
-    await audit(db,session.organization_id,session.user_id,"pharmacy_stock_"+b.type,"pharmacy_item",item.id,pharmacyId,{quantity:amount});
     return json({ok:true,quantity:Number(current?.quantity||0)});
    }
    return fail("مسیر دواخانه پیدا نشد.",404);
@@ -633,9 +635,10 @@ export async function handleOrganizationRequest(request,env){
    if(!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<0||minimum<0||quantity>100000000||minimum>100000000)return fail("مقدار موجودی یا حداقل موجودی معتبر نیست.");
    const id=randomHex(16),now=Date.now();
    try{
-    await db.prepare("INSERT INTO inventory_items (id,organization_id,department_id,sku,name,unit,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,logisticsId,validText(b.sku,1,50)?b.sku.trim():null,b.name.trim(),b.unit.trim(),quantity,minimum,session.user_id,now,now).run();
-   }catch(e){if(String(e).includes("UNIQUE"))return fail("این کود جنس قبلاً ثبت شده است.",409);throw e;}
-   if(quantity>0)await db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now).run();
+    const statements=[db.prepare("INSERT INTO inventory_items (id,organization_id,department_id,sku,name,unit,quantity,min_quantity,active,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?)").bind(id,session.organization_id,logisticsId,validText(b.sku,1,50)?b.sku.trim():null,b.name.trim(),b.unit.trim(),quantity,minimum,session.user_id,now,now)];
+    if(quantity>0)statements.push(db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,'opening',?,?,?,?)").bind(randomHex(16),session.organization_id,id,quantity,"موجودی ابتدایی",session.user_id,now));
+    await db.batch(statements);
+   }catch(e){if(String(e).includes("UNIQUE"))return fail("این کود قبلاً ثبت شده است.",409);throw e;}
    await audit(db,session.organization_id,session.user_id,"inventory_item_created","inventory_item",id,logisticsId,{name:b.name.trim()});
    return json({ok:true,id},201);
   }
@@ -650,11 +653,13 @@ export async function handleOrganizationRequest(request,env){
    const item=await db.prepare("SELECT id,quantity,name FROM inventory_items WHERE id=? AND organization_id=? AND department_id=? AND active=1").bind(b.itemId,session.organization_id,logisticsId).first();
    if(!item)return fail("جنس پیدا نشد.",404);
    const now=Date.now();
-   const updated=await db.prepare("UPDATE inventory_items SET quantity=CASE WHEN ?='in' THEN quantity+? ELSE quantity-? END,updated_at=? WHERE id=? AND organization_id=? AND department_id=? AND active=1 AND (?='in' OR quantity>=?)").bind(b.type,amount,amount,now,item.id,session.organization_id,logisticsId,b.type,amount).run();
-   if(!updated.meta?.changes)return fail("موجودی تغییر کرده یا برای خروج کافی نیست؛ فهرست را تازه کنید.",409);
+   const movementId=randomHex(16);
+   const batch=await db.batch([
+    db.prepare("UPDATE inventory_items SET quantity=CASE WHEN ?='in' THEN quantity+? ELSE quantity-? END,updated_at=? WHERE id=? AND organization_id=? AND department_id=? AND active=1 AND (?='in' OR quantity>=?)").bind(b.type,amount,amount,now,item.id,session.organization_id,logisticsId,b.type,amount),
+    db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) SELECT ?,?,?,?,?,?,?,? WHERE changes()>0").bind(movementId,session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now)
+   ]);
+   if(!batch[0]?.meta?.changes)return fail("موجودی تغییر کرده یا برای خروج کافی نیست؛ فهرست را تازه کنید.",409);
    const current=await db.prepare("SELECT quantity FROM inventory_items WHERE id=? AND organization_id=?").bind(item.id,session.organization_id).first();
-   await db.prepare("INSERT INTO inventory_movements (id,organization_id,item_id,movement_type,quantity,note,actor_user_id,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,item.id,b.type,amount,validText(b.note,1,250)?b.note.trim():null,session.user_id,now).run();
-   await audit(db,session.organization_id,session.user_id,b.type==="in"?"inventory_stock_in":"inventory_stock_out","inventory_item",item.id,logisticsId,{quantity:amount});
    return json({ok:true,quantity:Number(current?.quantity||0)});
   }
 
