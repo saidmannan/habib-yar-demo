@@ -690,9 +690,10 @@
   }
 
 
-  let orgChatReady=false,orgChatConversationId="",orgChatReload=null;
+  let orgChatReady=false,orgChatConversationId="",orgChatReload=null,orgChatToolbar=null;
   async function initializeOrganizationChat(){
     if(!chatCard)return;
+    if(orgChatToolbar)orgChatToolbar.hidden=false;
     const messages=$("messages"),chatForm=$("chat-form"),prompt=$("prompt"),send=$("send");
     if(!messages||!chatForm||!prompt||!send)return;
     if(!orgChatReady){
@@ -704,7 +705,7 @@
       const deleteButton=document.createElement("button");deleteButton.type="button";deleteButton.textContent="حذف این گفتگو";deleteButton.style.cssText="border:1px solid #f0d7d3;border-radius:8px;padding:8px 11px;background:#fff8f7;color:#a33b32;font:inherit;font-size:12px";
       const status=document.createElement("small");status.textContent="گفتگوها به‌صورت خصوصی در حساب شما ذخیره می‌شوند.";status.style.cssText="color:#647b72;font-size:11px";
       const list=document.createElement("div");list.hidden=true;list.style.cssText="display:grid;gap:5px;max-height:180px;overflow:auto";
-      controls.append(newButton,historyButton,deleteButton);toolbar.append(controls,list,status);chatCard.prepend(toolbar);
+      controls.append(newButton,historyButton,deleteButton);toolbar.append(controls,list,status);chatCard.prepend(toolbar);orgChatToolbar=toolbar;
       const renderMessages=rows=>{
         messages.replaceChildren();
         if(!rows.length){const welcome=document.createElement("div");welcome.className="message assistant";welcome.textContent="سلام! من دستیار هوشمند محیا هستم. گفتگوهای شما در همین حساب محفوظ می‌ماند.";messages.append(welcome);}
@@ -859,7 +860,7 @@
   if(logout)logout.addEventListener("click",async event=>{
     event.preventDefault();event.stopImmediatePropagation();
     try{if(currentUser)await api("/api/org/logout",{method:"POST",body:"{}"});else await fetch("/api/management/logout",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});}catch(_){}
-    currentUser=null;if(chatCard){if(chatCardHomeParent)chatCardHomeParent.insertBefore(chatCard,chatCardHomeNext&&chatCardHomeNext.parentNode===chatCardHomeParent?chatCardHomeNext:null);showChatCard();}orgView.hidden=true;$("public-view").hidden=false;
+    currentUser=null;if(orgChatToolbar)orgChatToolbar.hidden=true;if(chatCard){const privateMessages=$("messages");if(privateMessages){privateMessages.replaceChildren();const welcome=document.createElement("div");welcome.className="message assistant";welcome.textContent="سلام! من دستیار هوشمند شفاخانه حبیب‌یار هستم. 🌿 درباره خدمات، داکتران و نوبت‌گیری بپرسید.";privateMessages.append(welcome);}if(chatCardHomeParent)chatCardHomeParent.insertBefore(chatCard,chatCardHomeNext&&chatCardHomeNext.parentNode===chatCardHomeParent?chatCardHomeNext:null);showChatCard();}orgView.hidden=true;$("public-view").hidden=false;
   },true);
   refresh().then(ok=>{if(!ok)fetch("/api/management/session",{credentials:"same-origin",cache:"no-store"}).then(r=>r.json()).then(s=>{if(s.authenticated){orgView.hidden=false;$("public-view").hidden=true;}}).catch(()=>{});});
 })();
