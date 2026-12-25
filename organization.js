@@ -429,7 +429,7 @@ export async function handleOrganizationRequest(request,env){
     await audit(db,session.organization_id,session.user_id,"finance_invoice_created","finance_invoice",id,session.department_id,{currency,amountMinor:Math.round(amount*100)});
     return json({ok:true,id,invoiceNumber},201);
    }
-   const invoicePayment=path.match(/^\\/api\\/org\\/finance\\/invoices\\/([a-f0-9]{32})\\/payments$/i);
+   const invoicePayment=path.match(/^\/api\/org\/finance\/invoices\/([a-f0-9]{32})\/payments$/i);
    if(invoicePayment&&method==="POST"){
     const b=await bodyJson(request),amount=Number(b.amount);
     if(!Number.isFinite(amount)||amount<=0||amount>100000000||Math.abs(amount*100-Math.round(amount*100))>0.0000001||!["cash","transfer","card"].includes(b.method))return fail("مبلغ و روش پرداخت را درست وارد کنید.");
