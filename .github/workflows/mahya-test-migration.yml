@@ -41,6 +41,7 @@ jobs:
           test -f migrations/0003_mahya_patient_workflow.sql
           test -f migrations/0004_mahya_department_modules.sql
           test -f migrations/0005_mahya_appointment_slots.sql
+          test -f migrations/0006_habibyar_demo_dataset.sql
 
       - name: Create an explicit test-only Wrangler config
         shell: bash
@@ -100,6 +101,23 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0005_mahya_appointment_slots.sql --config=wrangler.migration.jsonc
+
+      - name: Apply migration 0006 - isolated Habibyar demonstration dataset
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0006_habibyar_demo_dataset.sql --config=wrangler.migration.jsonc
+
+      - name: Verify fictional Habibyar service and operational demo data
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT (SELECT COUNT(*) FROM hospital_service_catalog WHERE organization_id='habib-yar') AS service_count, (SELECT COUNT(*) FROM doctor_schedules WHERE organization_id='habib-yar' AND id LIKE 'demo-%') AS schedule_count, (SELECT COUNT(*) FROM ward_beds WHERE organization_id='habib-yar' AND id LIKE 'demo-%') AS bed_count, (SELECT COUNT(*) FROM pharmacy_items WHERE organization_id='habib-yar' AND id LIKE 'demo-%') AS pharmacy_count, (SELECT COUNT(*) FROM inventory_items WHERE organization_id='habib-yar' AND id LIKE 'demo-%') AS inventory_count, (SELECT COUNT(*) FROM finance_accounts WHERE organization_id='habib-yar' AND id LIKE 'demo-%') AS finance_count;" --config=wrangler.migration.jsonc)"
+          printf '%s\\n' "$result"
+          printf '%s' "$result" | jq -e '.. | objects | select(has("service_count")) | .service_count == 27 and .schedule_count == 3 and .bed_count == 6 and .pharmacy_count == 3 and .inventory_count == 3 and .finance_count == 2' >/dev/null
 
       - name: Verify MAHYA department module tables
         env:
