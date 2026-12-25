@@ -30,6 +30,8 @@ test("deployed Worker embeds the current organization UI source", () => {
   assert.notEqual(end, -1);
   const embedded = JSON.parse(worker.slice(start + marker.length, end));
   assert.equal(embedded, orgUi);
+  assert.match(orgUi, /if\(allowed\.length&&currentUser\?\.role!=="owner"\)/);
+  assert.match(orgUi, /if\(code==="doctors"&&currentUser\?\.role==="department_manager"\)/);
 });
 
 test("appointment creation requires an active scheduled doctor and rejects exact-time conflicts", () => {
