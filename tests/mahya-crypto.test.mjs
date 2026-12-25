@@ -43,3 +43,25 @@ test("rejects a mismatched key version", async () => {
 test("rejects oversized plaintext", async () => {
   await assert.rejects(() => encryptPatientPayload({ text: "x".repeat(70000) }, env, context), /64 KB/);
 });
+
+test("rejects modified ciphertext instead of returning altered patient data", async () => {
+  const encrypted = await encryptPatientPayload({ note: "confidential" }, env, context);
+  const envelope = JSON.parse(encrypted);
+  envelope.data = (envelope.data[0] === "A" ? "B" : "A") + envelope.data.slice(1);
+  await assert.rejects(() => decryptPatientPayload(JSON.stringify(envelope), env, context));
+});
+
+test("rejects ciphertext encrypted with a different key", async () => {
+  const encrypted = await encryptPatientPayload({ note: "confidential" }, env, context);
+  const otherKey = { ...env, PATIENT_DATA_ENCRYPTION_KEY: "fedcba9876543210".repeat(4) };
+  await assert.rejects(() => decryptPatientPayload(encrypted, otherKey, context));
+});
+
+test("rejects malformed envelopes and invalid IV lengths", async () => {
+  await assert.rejects(() => decryptPatientPayload("not-json", env, context), /malformed/);
+  await assert.rejects(() => decryptPatientPayload(JSON.stringify({ alg: "none", v: 1 }), env, context), /unsupported/);
+  const encrypted = await encryptPatientPayload({ note: "confidential" }, env, context);
+  const envelope = JSON.parse(encrypted);
+  envelope.iv = "AQID";
+  await assert.rejects(() => decryptPatientPayload(JSON.stringify(envelope), env, context), /IV is invalid/);
+});
