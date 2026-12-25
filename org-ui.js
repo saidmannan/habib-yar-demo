@@ -218,33 +218,56 @@
 
   async function openHrWorkspace(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
-    const title=document.createElement("strong");title.textContent="منابع بشری — فهرست کارمندان";
-    const intro=document.createElement("p");intro.textContent="معلومات کارمندان در سرور رمزگذاری می‌شود. فقط معلومات ضروری وظیفوی را ثبت کنید؛ اسناد هویتی، معلومات صحی و معلومات بانکی را وارد نکنید.";
+    const title=document.createElement("strong");title.textContent="منابع بشری — کارمندان، حاضری و رخصتی";
+    const intro=document.createElement("p");intro.textContent="معلومات کارمندان در سرور رمزگذاری می‌شود. فقط معلومات ضروری وظیفوی را ثبت کنید؛ اسناد هویتی، معلومات صحی و بانکی را وارد نکنید.";
     const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
-    const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
-    const make=(placeholder,max)=>{const el=document.createElement("input");el.placeholder=placeholder;el.required=true;el.maxLength=max;el.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return el;};
-    const name=make("نام کارمند",120),job=make("عنوان وظیفه",100),code=make("کود کارمند (اختیاری)",50),department=make("بخش مربوط",100);
-    code.required=false;department.required=false;
-    const save=document.createElement("button");save.type="submit";save.textContent="ثبت کارمند";save.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:10px;background:#18785f;color:white;font:inherit";
-    form.append(name,job,code,department,save);
-    const list=document.createElement("div");list.style.cssText="display:grid;gap:7px";
-    detail.append(title,intro,status,form,list);
-    const refresh=async()=>{
-      try{const data=await api("/api/org/hr/staff");list.replaceChildren();
-        if(!data.staff.length){const empty=document.createElement("small");empty.textContent="هنوز کارمندی ثبت نشده است.";list.append(empty);}
-        data.staff.forEach(person=>{const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid #e2ece7;border-radius:9px;padding:9px";
-          const info=document.createElement("div"),heading=document.createElement("strong"),meta=document.createElement("small");
-          heading.textContent=person.fullName;heading.style.fontSize="11px";meta.textContent=person.jobTitle+(person.department?" · "+person.department:"")+(person.employeeCode?" · "+person.employeeCode:"")+" · "+(person.status==="active"?"فعال":"غیرفعال");meta.style.cssText="display:block;font-size:10px;color:#71877f;margin-top:4px";info.append(heading,meta);
-          const toggle=document.createElement("button");toggle.type="button";toggle.textContent=person.status==="active"?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";
-          toggle.addEventListener("click",async()=>{toggle.disabled=true;try{await api("/api/org/hr/staff/"+person.id,{method:"PATCH",body:JSON.stringify({active:person.status!=="active"})});await refresh();}catch(e){status.textContent=e.message;}finally{toggle.disabled=false;}});
-          row.append(info,toggle);list.append(row);
-        });
-      }catch(e){status.textContent=e.message;}
+    const sectionTitle=label=>{const x=document.createElement("strong");x.textContent=label;x.style.cssText="display:block;margin-top:12px;font-size:12px";return x;};
+    const field=(placeholder,type="text",required=true)=>{const x=document.createElement("input");x.placeholder=placeholder;x.type=type;x.required=required;x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
+    const select=()=>{const x=document.createElement("select");x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
+    const button=label=>{const x=document.createElement("button");x.type="submit";x.textContent=label;x.style.cssText="grid-column:1/-1;border:0;border-radius:8px;padding:9px;background:#18785f;color:white;font:inherit";return x;};
+    const staffForm=document.createElement("form");staffForm.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const name=field("نام کارمند"),job=field("عنوان وظیفه"),code=field("کود کارمند (اختیاری)","text",false),department=field("بخش مربوط (اختیاری)","text",false),saveStaff=button("ثبت کارمند");staffForm.append(name,job,code,department,saveStaff);
+    const staffList=document.createElement("div");staffList.style.cssText="display:grid;gap:7px";
+    const attendanceForm=document.createElement("form");attendanceForm.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const attendanceStaff=select(),workDate=field("تاریخ","date"),attendanceState=select();
+    [["present","حاضر"],["absent","غایب"],["late","ناوقت"],["leave","رخصت"]].forEach(([v,l])=>{const o=document.createElement("option");o.value=v;o.textContent=l;attendanceState.append(o);});
+    const attendanceSave=button("ثبت حاضری");attendanceForm.append(attendanceStaff,workDate,attendanceState,attendanceSave);
+    workDate.value=new Date().toISOString().slice(0,10);
+    const attendanceList=document.createElement("div");attendanceList.style.cssText="display:grid;gap:6px";
+    const leaveForm=document.createElement("form");leaveForm.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
+    const leaveStaff=select(),leaveStart=field("شروع رخصتی","date"),leaveEnd=field("ختم رخصتی","date"),leaveReason=field("دلیل (اختیاری)","text",false),leaveSave=button("ثبت درخواست رخصتی");leaveForm.append(leaveStaff,leaveStart,leaveEnd,leaveReason,leaveSave);
+    const leaveList=document.createElement("div");leaveList.style.cssText="display:grid;gap:7px";
+    detail.append(title,intro,status,sectionTitle("فهرست کارمندان"),staffForm,staffList,sectionTitle("حاضری روزانه"),attendanceForm,attendanceList,sectionTitle("درخواست‌های رخصتی"),leaveForm,leaveList);
+    let staffCache=[];
+    const fillStaff=selectEl=>{const selected=selectEl.value;selectEl.replaceChildren();staffCache.filter(p=>p.status==="active").forEach(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.fullName+" — "+p.jobTitle;selectEl.append(o);});if(selected)selectEl.value=selected;if(!selectEl.options.length){const o=document.createElement("option");o.value="";o.textContent="ابتدا کارمند فعال ثبت کنید";selectEl.append(o);}};
+    const refreshAttendance=async()=>{const data=await api("/api/org/hr/attendance");attendanceList.replaceChildren();const names=new Map(staffCache.map(p=>[p.id,p.fullName]));
+      if(!data.attendance.length){const empty=document.createElement("small");empty.textContent="حاضری ثبت نشده است.";attendanceList.append(empty);}
+      data.attendance.forEach(a=>{const row=document.createElement("p");row.style.cssText="margin:0;padding:7px;border:1px solid #edf2f0;border-radius:7px;font-size:10px";row.textContent=(names.get(a.staff_id)||"کارمند غیرفعال")+" · "+a.work_date+" · "+({present:"حاضر",absent:"غایب",late:"ناوقت",leave:"رخصت"}[a.status]||a.status)+(a.note?" · "+a.note:"");attendanceList.append(row);});
     };
-    form.addEventListener("submit",async event=>{event.preventDefault();save.disabled=true;try{await api("/api/org/hr/staff",{method:"POST",body:JSON.stringify({fullName:name.value.trim(),jobTitle:job.value.trim(),employeeCode:code.value.trim(),department:department.value.trim()})});form.reset();await refresh();status.textContent="معلومات کارمند با رمزگذاری ذخیره شد.";}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
+    const refreshLeaves=async()=>{const data=await api("/api/org/hr/leaves");leaveList.replaceChildren();const names=new Map(staffCache.map(p=>[p.id,p.fullName]));
+      if(!data.leaves.length){const empty=document.createElement("small");empty.textContent="درخواست رخصتی وجود ندارد.";leaveList.append(empty);}
+      data.leaves.forEach(item=>{const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:8px;padding:9px;display:grid;gap:5px";
+        const info=document.createElement("small");info.textContent=(names.get(item.staff_id)||"کارمند")+" · "+item.start_date+" تا "+item.end_date+" · "+({pending:"در انتظار",approved:"تأیید",rejected:"رد"}[item.status]||item.status)+(item.reason?" · "+item.reason:"");info.style.fontSize="10px";row.append(info);
+        if(item.status==="pending"){const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px";
+          for(const [value,label] of [["approved","تأیید"],["rejected","رد"]]){const b=document.createElement("button");b.type="button";b.textContent=label;b.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";b.addEventListener("click",async()=>{b.disabled=true;try{await api("/api/org/hr/leaves/"+item.id,{method:"PATCH",body:JSON.stringify({status:value})});await refreshLeaves();}catch(e){status.textContent=e.message;}finally{b.disabled=false;}});actions.append(b);}
+          row.append(actions);
+        }
+        leaveList.append(row);
+      });
+    };
+    const refresh=async()=>{try{const data=await api("/api/org/hr/staff");staffCache=data.staff||[];staffList.replaceChildren();fillStaff(attendanceStaff);fillStaff(leaveStaff);
+      if(!staffCache.length){const empty=document.createElement("small");empty.textContent="هنوز کارمندی ثبت نشده است.";staffList.append(empty);}
+      staffCache.forEach(person=>{const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid #e2ece7;border-radius:9px;padding:9px";
+        const info=document.createElement("div"),heading=document.createElement("strong"),meta=document.createElement("small");heading.textContent=person.fullName;heading.style.fontSize="11px";meta.textContent=person.jobTitle+(person.department?" · "+person.department:"")+(person.employeeCode?" · "+person.employeeCode:"")+" · "+(person.status==="active"?"فعال":"غیرفعال");meta.style.cssText="display:block;font-size:10px;color:#71877f;margin-top:4px";info.append(heading,meta);
+        const toggle=document.createElement("button");toggle.type="button";toggle.textContent=person.status==="active"?"غیرفعال‌سازی":"فعال‌سازی";toggle.style.cssText="border:0;border-radius:7px;padding:7px;background:#526b63;color:white;font:inherit;font-size:10px";toggle.addEventListener("click",async()=>{toggle.disabled=true;try{await api("/api/org/hr/staff/"+person.id,{method:"PATCH",body:JSON.stringify({active:person.status!=="active"})});await refresh();}catch(e){status.textContent=e.message;}finally{toggle.disabled=false;}});row.append(info,toggle);staffList.append(row);
+      });
+      await Promise.all([refreshAttendance(),refreshLeaves()]);
+    }catch(e){status.textContent=e.message;}};
+    staffForm.addEventListener("submit",async event=>{event.preventDefault();saveStaff.disabled=true;try{await api("/api/org/hr/staff",{method:"POST",body:JSON.stringify({fullName:name.value.trim(),jobTitle:job.value.trim(),employeeCode:code.value.trim(),department:department.value.trim()})});staffForm.reset();await refresh();status.textContent="معلومات کارمند با رمزگذاری ذخیره شد.";}catch(e){status.textContent=e.message;}finally{saveStaff.disabled=false;}});
+    attendanceForm.addEventListener("submit",async event=>{event.preventDefault();attendanceSave.disabled=true;try{await api("/api/org/hr/attendance",{method:"POST",body:JSON.stringify({staffId:attendanceStaff.value,workDate:workDate.value,status:attendanceState.value})});await refreshAttendance();status.textContent="حاضری ثبت شد.";}catch(e){status.textContent=e.message;}finally{attendanceSave.disabled=false;}});
+    leaveForm.addEventListener("submit",async event=>{event.preventDefault();leaveSave.disabled=true;try{await api("/api/org/hr/leaves",{method:"POST",body:JSON.stringify({staffId:leaveStaff.value,startDate:leaveStart.value,endDate:leaveEnd.value,reason:leaveReason.value.trim()})});leaveForm.reset();await refreshLeaves();status.textContent="درخواست رخصتی ثبت شد.";}catch(e){status.textContent=e.message;}finally{leaveSave.disabled=false;}});
     await refresh();
   }
-
 
 
   async function openBedsWorkspace(){
