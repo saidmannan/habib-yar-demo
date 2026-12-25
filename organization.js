@@ -426,6 +426,41 @@ export async function handleOrganizationRequest(request,env){
    }
    return fail("مسیر دواخانه پیدا نشد.",404);
   }
+
+  if(path.startsWith("/api/org/appointments")){
+   const receptionId=session.organization_id+":reception",doctorsId=session.organization_id+":doctors";
+   const managerAllowed=session.role==="department_manager"&&[receptionId,doctorsId].includes(session.department_id);
+   if(!canManage&&!managerAllowed)return fail("دسترسی به نوبت‌دهی مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS doctor_appointments (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,patient_id TEXT NOT NULL,doctor_name TEXT NOT NULL,scheduled_at INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','completed','cancelled')),created_by TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,FOREIGN KEY(patient_id,organization_id) REFERENCES patients(id,organization_id))").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS doctor_appointments_org_date ON doctor_appointments(organization_id,scheduled_at,status)").run();
+   if(path==="/api/org/appointments"&&method==="GET"){
+    const rows=await db.prepare("SELECT a.id,a.patient_id,p.patient_number,a.doctor_name,a.scheduled_at,a.status,a.created_at FROM doctor_appointments a JOIN patients p ON p.id=a.patient_id AND p.organization_id=a.organization_id WHERE a.organization_id=? AND (?=1 OR EXISTS(SELECT 1 FROM patients px WHERE px.id=a.patient_id AND px.organization_id=a.organization_id AND ((?='reception' AND px.created_by=?) OR EXISTS(SELECT 1 FROM patient_encounters e WHERE e.organization_id=a.organization_id AND e.patient_id=a.patient_id AND e.assigned_department_id=?) OR EXISTS(SELECT 1 FROM patient_access_grants g WHERE g.organization_id=a.organization_id AND g.patient_id=a.patient_id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?)))) ORDER BY a.scheduled_at DESC LIMIT 200").bind(session.organization_id,canManage?1:0,session.department_id===receptionId?"reception":"",session.user_id,session.department_id,session.user_id,Date.now()).all();
+    return json({appointments:rows.results||[]});
+   }
+   if(path==="/api/org/appointments"&&method==="POST"){
+    if(session.role!=="department_manager"||!managerAllowed)return fail("فقط پذیرش یا مدیر داکتران می‌تواند نوبت ثبت کند.",403);
+    const b=await bodyJson(request),patientNumber=String(b.patientNumber||"").trim(),doctorName=String(b.doctorName||"").trim(),scheduledAt=Date.parse(b.scheduledAt);
+    if(!validText(patientNumber,2,40)||!validText(doctorName,2,120)||!Number.isFinite(scheduledAt)||scheduledAt<Date.now()-60000)return fail("شماره پرونده، نام داکتر و زمان آینده را درست وارد کنید.");
+    const patient=await db.prepare("SELECT id FROM patients WHERE organization_id=? AND patient_number=?").bind(session.organization_id,patientNumber).first();
+    if(!patient)return fail("شماره پرونده در این سازمان پیدا نشد.",404);
+    const allowed=await db.prepare("SELECT id FROM patients p WHERE p.id=? AND p.organization_id=? AND ((?='reception' AND p.created_by=?) OR EXISTS(SELECT 1 FROM patient_encounters e WHERE e.organization_id=p.organization_id AND e.patient_id=p.id AND e.assigned_department_id=?) OR EXISTS(SELECT 1 FROM patient_access_grants g WHERE g.organization_id=p.organization_id AND g.patient_id=p.id AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>?))").bind(patient.id,session.organization_id,session.department_id===receptionId?"reception":"",session.user_id,session.department_id,session.user_id,Date.now()).first();
+    if(!allowed)return fail("به این پرونده برای نوبت‌دهی دسترسی ندارید.",403);
+    const id=randomHex(16),now=Date.now();
+    await db.prepare("INSERT INTO doctor_appointments (id,organization_id,patient_id,doctor_name,scheduled_at,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'pending',?,?,?)").bind(id,session.organization_id,patient.id,doctorName,scheduledAt,session.user_id,now,now).run();
+    await audit(db,session.organization_id,session.user_id,"appointment_created","appointment",id,session.department_id,{scheduledAt});
+    return json({ok:true,id},201);
+   }
+   const match=path.match(/^\\/api\\/org\\/appointments\\/([a-f0-9]{32})$/i);
+   if(match&&method==="PATCH"){
+    const b=await bodyJson(request);
+    if(!["confirmed","completed","cancelled"].includes(b.status))return fail("وضعیت نوبت معتبر نیست.");
+    const result=await db.prepare("UPDATE doctor_appointments SET status=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.status,Date.now(),match[1],session.organization_id).run();
+    if(!result.meta?.changes)return fail("نوبت پیدا نشد.",404);
+    await audit(db,session.organization_id,session.user_id,"appointment_status_changed","appointment",match[1],session.department_id,{status:b.status});
+    return json({ok:true});
+   }
+   return fail("مسیر نوبت‌دهی پیدا نشد.",404);
+  }
   if(path.startsWith("/api/org/doctors/schedule")){
    const doctorsId=session.organization_id+":doctors";
    if(!canManage&&!(session.role==="department_manager"&&session.department_id===doctorsId))return fail("دسترسی به برنامه داکتران مجاز نیست.",403);
