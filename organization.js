@@ -541,6 +541,7 @@ export async function handleOrganizationRequest(request,env){
     ]);
     if(!batch[0]?.meta?.changes)return fail("موجودی دوا تغییر کرده یا برای خروج کافی نیست؛ فهرست را تازه کنید.",409);
     const current=await db.prepare("SELECT quantity FROM pharmacy_items WHERE id=? AND organization_id=?").bind(item.id,session.organization_id).first();
+    await audit(db,session.organization_id,session.user_id,"pharmacy_stock_"+b.type,"pharmacy_item",item.id,pharmacyId,{quantity:amount});
     return json({ok:true,quantity:Number(current?.quantity||0)});
    }
    return fail("مسیر دواخانه پیدا نشد.",404);
@@ -660,6 +661,7 @@ export async function handleOrganizationRequest(request,env){
    ]);
    if(!batch[0]?.meta?.changes)return fail("موجودی تغییر کرده یا برای خروج کافی نیست؛ فهرست را تازه کنید.",409);
    const current=await db.prepare("SELECT quantity FROM inventory_items WHERE id=? AND organization_id=?").bind(item.id,session.organization_id).first();
+   await audit(db,session.organization_id,session.user_id,b.type==="in"?"inventory_stock_in":"inventory_stock_out","inventory_item",item.id,logisticsId,{quantity:amount});
    return json({ok:true,quantity:Number(current?.quantity||0)});
   }
 
