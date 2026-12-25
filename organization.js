@@ -442,13 +442,15 @@ export async function handleOrganizationRequest(request,env){
     if(minor>remaining)return fail("مبلغ پرداخت از باقی‌مانده فاکتور بیشتر است.",409);
     if(b.reference!==undefined&&!validText(b.reference,1,100))return fail("شماره مرجع معتبر نیست.");
     const id=randomHex(16),now=Date.now(),nextPaid=Number(paid?.total||0)+minor,nextStatus=nextPaid>=Number(invoice.total_minor)?"paid":"partial";
-    await db.batch([
-     db.prepare("INSERT INTO finance_payments (id,organization_id,invoice_id,account_id,amount_minor,currency,method,reference,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(id,session.organization_id,invoice.id,account.id,minor,invoice.currency,b.method,b.reference?b.reference.trim():null,session.user_id,now),
-     db.prepare("INSERT INTO finance_entries (id,organization_id,account_id,entry_type,category,amount_minor,currency,reference,description,created_by,created_at) VALUES (?,?,?,'income',?,?,?,?,?,?,?)").bind(randomHex(16),session.organization_id,account.id,"دریافت فاکتور "+invoice.invoice_number,minor,invoice.currency,b.reference?b.reference.trim():invoice.invoice_number,"پرداخت فاکتور "+invoice.invoice_number,session.user_id,now),
-     db.prepare("UPDATE finance_invoices SET status=? WHERE id=? AND organization_id=?").bind(nextStatus,invoice.id,session.organization_id)
+    const batch=await db.batch([
+     db.prepare("INSERT INTO finance_payments (id,organization_id,invoice_id,account_id,amount_minor,currency,method,reference,created_by,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_invoices i WHERE i.id=? AND i.organization_id=? AND i.status<>'cancelled' AND (SELECT COALESCE(SUM(p.amount_minor),0) FROM finance_payments p WHERE p.invoice_id=i.id AND p.organization_id=i.organization_id)+?<=i.total_minor)").bind(id,session.organization_id,invoice.id,account.id,minor,invoice.currency,b.method,b.reference?b.reference.trim():null,session.user_id,now,invoice.id,session.organization_id,minor),
+     db.prepare("INSERT INTO finance_entries (id,organization_id,account_id,entry_type,category,amount_minor,currency,reference,description,created_by,created_at) SELECT ?,?,?, 'income',?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_payments WHERE id=? AND organization_id=?)").bind(randomHex(16),session.organization_id,account.id,"دریافت فاکتور "+invoice.invoice_number,minor,invoice.currency,b.reference?b.reference.trim():invoice.invoice_number,"پرداخت فاکتور "+invoice.invoice_number,session.user_id,now,id,session.organization_id),
+     db.prepare("UPDATE finance_invoices SET status=CASE WHEN (SELECT COALESCE(SUM(amount_minor),0) FROM finance_payments WHERE invoice_id=? AND organization_id=?)>=total_minor THEN 'paid' ELSE 'partial' END WHERE id=? AND organization_id=? AND EXISTS (SELECT 1 FROM finance_payments WHERE id=? AND organization_id=?)").bind(invoice.id,session.organization_id,invoice.id,session.organization_id,id,session.organization_id)
     ]);
+    if(!batch[0]?.meta?.changes)return fail("پرداخت هم‌زمان ثبت شده یا مبلغ از باقی‌مانده فاکتور بیشتر است؛ فهرست را تازه کنید.",409);
+    const refreshed=await db.prepare("SELECT status,(SELECT COALESCE(SUM(amount_minor),0) FROM finance_payments WHERE invoice_id=? AND organization_id=?) AS paid_minor,total_minor FROM finance_invoices WHERE id=? AND organization_id=?").bind(invoice.id,session.organization_id,invoice.id,session.organization_id).first();
     await audit(db,session.organization_id,session.user_id,"finance_invoice_payment_received","finance_payment",id,session.department_id,{invoiceId:invoice.id,amountMinor:minor,currency:invoice.currency});
-    return json({ok:true,id,paidMinor:nextPaid,remainingMinor:Number(invoice.total_minor)-nextPaid,status:nextStatus},201);
+    return json({ok:true,id,paidMinor:Number(refreshed?.paid_minor||0),remainingMinor:Number(refreshed?.total_minor||0)-Number(refreshed?.paid_minor||0),status:refreshed?.status||nextStatus},201);
    }
    return fail("مسیر مالی پیدا نشد.",404);
   }
