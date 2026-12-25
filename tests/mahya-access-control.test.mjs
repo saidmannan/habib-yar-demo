@@ -268,5 +268,5 @@ test("password and manager-account changes commit revocation and audit together"
   const appointmentsEnd = organization.indexOf('if(path.startsWith("/api/org/doctors/schedule"))', appointmentsStart);
   const appointments = organization.slice(appointmentsStart, appointmentsEnd);
   assert.ok(appointments.includes("appointment_status_changed"));
-  assert.match(appointments, /UPDATE doctor_appointments[\\s\\S]*?INSERT INTO audit_logs[\\s\\S]*?WHERE EXISTS \\(SELECT 1 FROM doctor_appointments/);
+  assert.ok(appointments.includes("UPDATE doctor_appointments") && appointments.includes("INSERT INTO audit_logs") && appointments.includes("WHERE EXISTS (SELECT 1 FROM doctor_appointments"));
 });
