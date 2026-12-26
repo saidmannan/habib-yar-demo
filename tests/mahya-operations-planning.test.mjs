@@ -18,6 +18,8 @@ test("planned shifts and live operational events are separate data layers", () =
   assert.match(migration, /CREATE TABLE IF NOT EXISTS org_operational_events/);
   assert.match(organization, /current_event/);
   assert.match(organization, /expires_at IS NULL OR e\.expires_at>\?/);
+  assert.match(organization, /event_at>\? AND \(e\.expires_at IS NULL OR e\.expires_at>\?\)/);
+  assert.match(organization, /15\*60\*1000/);
 });
 
 test("planning API is tenant-scoped and limits department managers to their own active department", () => {
