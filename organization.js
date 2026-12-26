@@ -498,6 +498,81 @@ export async function handleOrganizationRequest(request,env){
    }
    return fail("مسیر منابع بشری پیدا نشد.",404);
   }
+  if(path.startsWith("/api/org/planning/")){
+   const planPath=path==="/api/org/planning/plans";
+   const eventPath=path==="/api/org/planning/events";
+   if(!planPath&&!eventPath)return fail("مسیر پلان و عملیات پیدا نشد.",404);
+   const allowedDepartment=async departmentId=>{
+    if(canManage)return true;
+    if(session.role!=="department_manager"||departmentId!==session.department_id)return false;
+    const row=await db.prepare("SELECT id FROM departments WHERE id=? AND organization_id=? AND active=1").bind(departmentId,session.organization_id).first();
+    return !!row;
+   };
+   await db.prepare("CREATE TABLE IF NOT EXISTS org_resource_plans (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,department_id TEXT NOT NULL,resource_type TEXT NOT NULL CHECK(resource_type IN ('doctor','staff','room','service','equipment')),resource_name TEXT NOT NULL,specialty TEXT,location TEXT,weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6),start_time TEXT NOT NULL,end_time TEXT NOT NULL,capacity INTEGER NOT NULL DEFAULT 1 CHECK(capacity BETWEEN 1 AND 10000),effective_from TEXT NOT NULL,effective_to TEXT,active INTEGER NOT NULL DEFAULT 1,source TEXT NOT NULL DEFAULT 'manual' CHECK(source IN ('manual','his_import')),created_by TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS org_resource_plans_lookup ON org_resource_plans(organization_id,department_id,resource_type,weekday,active,effective_from)").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS org_operational_events (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,department_id TEXT NOT NULL,plan_id TEXT,resource_type TEXT NOT NULL,resource_name TEXT NOT NULL,event_type TEXT NOT NULL CHECK(event_type IN ('present','absent','shift_started','shift_ended','room_open','room_closed','busy','available','queue_entered','queue_called','service_started','service_completed','cancelled','no_show')),event_at INTEGER NOT NULL,expires_at INTEGER,source TEXT NOT NULL DEFAULT 'manual' CHECK(source IN ('manual','his_import','system')),actor_user_id TEXT,note TEXT,created_at INTEGER NOT NULL,FOREIGN KEY(plan_id) REFERENCES org_resource_plans(id))").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS org_operational_events_latest ON org_operational_events(organization_id,department_id,resource_type,resource_name,event_at DESC)").run();
+   if(planPath&&method==="GET"){
+    const requestedDepartment=url.searchParams.get("departmentId");
+    if(requestedDepartment&&!await allowedDepartment(requestedDepartment))return fail("دسترسی به پلان این بخش مجاز نیست.",403);
+    const plans=await db.prepare("SELECT p.id,p.department_id,p.resource_type,p.resource_name,p.specialty,p.location,p.weekday,p.start_time,p.end_time,p.capacity,p.effective_from,p.effective_to,p.active,p.source,p.created_at,p.updated_at,(SELECT e.event_type FROM org_operational_events e WHERE e.organization_id=p.organization_id AND e.plan_id=p.id AND (e.expires_at IS NULL OR e.expires_at>?) ORDER BY e.event_at DESC LIMIT 1) AS current_event,(SELECT e.event_at FROM org_operational_events e WHERE e.organization_id=p.organization_id AND e.plan_id=p.id AND (e.expires_at IS NULL OR e.expires_at>?) ORDER BY e.event_at DESC LIMIT 1) AS event_at FROM org_resource_plans p WHERE p.organization_id=? AND (? IS NULL OR p.department_id=?) ORDER BY p.department_id,p.weekday,p.start_time,p.resource_name LIMIT 500").bind(Date.now(),Date.now(),session.organization_id,requestedDepartment,requestedDepartment).all();
+    await audit(db,session.organization_id,session.user_id,"resource_plans_read","resource_plan",null,session.department_id,{count:(plans.results||[]).length});
+    return json({plans:plans.results||[],asOf:Date.now(),liveStateAvailable:(plans.results||[]).every(p=>p.current_event!==null)});
+   }
+   if(planPath&&method==="POST"){
+    const b=await bodyJson(request),weekday=Number(b.weekday),capacity=Number(b.capacity??1),departmentId=String(b.departmentId||"");
+    if(!await allowedDepartment(departmentId))return fail("فقط مسئول مجاز همان بخش می‌تواند پلان آن را ثبت کند.",403);
+    if(!["doctor","staff","room","service","equipment"].includes(b.resourceType)||!validText(b.resourceName,2,120)||!Number.isInteger(weekday)||weekday<0||weekday>6||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(b.startTime||"")||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(b.endTime||"")||b.endTime<=b.startTime||!Number.isInteger(capacity)||capacity<1||capacity>10000||!validDateOnly(b.effectiveFrom)||b.effectiveTo!==undefined&&b.effectiveTo!==null&&!validDateOnly(b.effectiveTo)||b.effectiveTo&&b.effectiveTo<b.effectiveFrom)return fail("نوع منبع، روز، ساعت، ظرفیت یا تاریخ اعتبار پلان معتبر نیست.");
+    if(b.specialty!==undefined&&!validText(b.specialty,2,100))return fail("تخصص معتبر نیست.");
+    const id=randomHex(16),now=Date.now();
+    await db.batch([
+     db.prepare("INSERT INTO org_resource_plans (id,organization_id,department_id,resource_type,resource_name,specialty,location,weekday,start_time,end_time,capacity,effective_from,effective_to,active,source,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,'manual',?,?,?)").bind(id,session.organization_id,departmentId,b.resourceType,b.resourceName.trim(),b.specialty?b.specialty.trim():null,validText(b.location,1,120)?b.location.trim():null,weekday,b.startTime,b.endTime,capacity,b.effectiveFrom,b.effectiveTo||null,session.user_id,now,now),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'resource_plan',?,?,?,? WHERE EXISTS (SELECT 1 FROM org_resource_plans WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"resource_plan_created",id,departmentId,JSON.stringify({resourceType:b.resourceType,weekday,capacity}),now,id,session.organization_id)
+    ]);
+    return json({ok:true,id},201);
+   }
+   const planMatch=path.match(/^\\/api\\/org\\/planning\\/plans\\/([a-f0-9]{32})$/i);
+   if(planMatch&&method==="PATCH"){
+    const b=await bodyJson(request);
+    if(typeof b.active!=="boolean")return fail("وضعیت پلان معتبر نیست.");
+    const plan=await db.prepare("SELECT department_id FROM org_resource_plans WHERE id=? AND organization_id=?").bind(planMatch[1],session.organization_id).first();
+    if(!plan)return fail("پلان پیدا نشد.",404);
+    if(!await allowedDepartment(plan.department_id))return fail("دسترسی به پلان مجاز نیست.",403);
+    const changedAt=Date.now();
+    const result=await db.batch([
+     db.prepare("UPDATE org_resource_plans SET active=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.active?1:0,changedAt,planMatch[1],session.organization_id),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'resource_plan',?,?,?,? WHERE EXISTS (SELECT 1 FROM org_resource_plans WHERE id=? AND organization_id=? AND active=? AND updated_at=?)").bind(session.organization_id,session.user_id,"resource_plan_status_changed",planMatch[1],plan.department_id,JSON.stringify({active:b.active}),changedAt,planMatch[1],session.organization_id,b.active?1:0,changedAt)
+    ]);
+    if(!result[0]?.meta?.changes)return fail("پلان تغییر نکرد.",409);
+    return json({ok:true});
+   }
+   if(eventPath&&method==="GET"){
+    const departmentId=url.searchParams.get("departmentId");
+    if(departmentId&&!await allowedDepartment(departmentId))return fail("دسترسی به رویدادهای این بخش مجاز نیست.",403);
+    const rows=await db.prepare("SELECT id,department_id,plan_id,resource_type,resource_name,event_type,event_at,expires_at,source,note FROM org_operational_events WHERE organization_id=? AND (? IS NULL OR department_id=?) ORDER BY event_at DESC LIMIT 200").bind(session.organization_id,departmentId,departmentId).all();
+    await audit(db,session.organization_id,session.user_id,"operational_events_read","operational_event",null,session.department_id,{count:(rows.results||[]).length});
+    return json({events:rows.results||[],asOf:Date.now()});
+   }
+   if(eventPath&&method==="POST"){
+    const b=await bodyJson(request),departmentId=String(b.departmentId||""),eventAt=Number(b.eventAt??Date.now()),expiresAt=b.expiresAt===undefined||b.expiresAt===null?null:Number(b.expiresAt);
+    const eventTypes=["present","absent","shift_started","shift_ended","room_open","room_closed","busy","available","queue_entered","queue_called","service_started","service_completed","cancelled","no_show"];
+    if(!await allowedDepartment(departmentId))return fail("فقط مسئول مجاز همان بخش می‌تواند وضعیت عملیاتی را ثبت کند.",403);
+    if(!["doctor","staff","room","service","equipment"].includes(b.resourceType)||!validText(b.resourceName,2,120)||!eventTypes.includes(b.eventType)||!Number.isFinite(eventAt)||eventAt>Date.now()+60000||eventAt<Date.now()-7*86400000||expiresAt!==null&&(!Number.isFinite(expiresAt)||expiresAt<=Date.now()||expiresAt>Date.now()+24*60*60*1000)||b.note!==undefined&&b.note!==null&&!validText(b.note,1,500))return fail("رویداد یا زمان اعتبار آن معتبر نیست.");
+    let planId=null;
+    if(b.planId!==undefined&&b.planId!==null){
+     const plan=await db.prepare("SELECT id FROM org_resource_plans WHERE id=? AND organization_id=? AND department_id=? AND active=1").bind(b.planId,session.organization_id,departmentId).first();
+     if(!plan)return fail("پلان فعال مرتبط پیدا نشد.",404);
+     planId=plan.id;
+    }
+    const id=randomHex(16),createdAt=Date.now();
+    await db.batch([
+     db.prepare("INSERT INTO org_operational_events (id,organization_id,department_id,plan_id,resource_type,resource_name,event_type,event_at,expires_at,source,actor_user_id,note,created_at) VALUES (?,?,?,?,?,?,?,?,?,'manual',?,?,?)").bind(id,session.organization_id,departmentId,planId,b.resourceType,b.resourceName.trim(),b.eventType,eventAt,expiresAt,session.user_id,b.note?b.note.trim():null,createdAt),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'operational_event',?,?,?,? WHERE EXISTS (SELECT 1 FROM org_operational_events WHERE id=? AND organization_id=?)").bind(session.organization_id,session.user_id,"operational_event_created",id,departmentId,JSON.stringify({resourceType:b.resourceType,eventType:b.eventType}),createdAt,id,session.organization_id)
+    ]);
+    return json({ok:true,id});
+   }
+   return fail("روش درخواست برای پلان و عملیات مجاز نیست.",405);
+  }
   const operationalModules=new Set(["information","wards","equipment","general_services","public_relations"]);
   const operationMatch=path.match(/^\/api\/org\/operations\/([a-z_]+)(?:\/([a-f0-9]{32}))?$/i);
   if(operationMatch&&(method==="GET"||method==="POST"||method==="PATCH")){
