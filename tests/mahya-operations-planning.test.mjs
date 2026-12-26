@@ -55,3 +55,10 @@ test("doctor appointments prefer the central effective-dated resource plan when 
   assert.match(organization, /:await db\.prepare\("SELECT id FROM doctor_schedules/);
   assert.match(organization, /org_operational_events WHERE organization_id=\? AND department_id=\? AND resource_type='doctor'/);
 });
+
+test("an appointment cannot be confirmed without a fresh positive doctor state", () => {
+  assert.match(organization, /if\(b\.status==="confirmed"\)\{/);
+  assert.match(organization, /event_type IN \('present','absent','shift_started','shift_ended','busy','available'\)/);
+  assert.match(organization, /!state\|\|!\["present","shift_started","available"\]\.includes\(state\.event_type\)/);
+  assert.match(organization, /پلان داکتر برای زمان این نوبت دیگر معتبر نیست/);
+});
