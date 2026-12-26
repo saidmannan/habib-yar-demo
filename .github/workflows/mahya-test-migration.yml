@@ -160,6 +160,23 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0009_mahya_patient_search_index.sql --config=wrangler.migration.jsonc
 
+      - name: Apply migration 0010 - inpatient admissions
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --file=migrations/0010_mahya_inpatient_admissions.sql --config=wrangler.migration.jsonc
+
+      - name: Verify inpatient admission schema and uniqueness guards
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ward_admissions') AS admission_table, (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('ward_admissions_one_active_bed','ward_admissions_one_active_patient')) AS guard_indexes;" --config=wrangler.migration.jsonc)"
+          printf '%s\\n' "$result"
+          printf '%s' "$result" | jq -e '.. | objects | select(has("admission_table")) | .admission_table == 1 and .guard_indexes == 2' >/dev/null
+
       - name: Verify patient search index
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -189,9 +206,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('login_rate_limits','finance_accounts','finance_entries','finance_invoices','finance_payments','inventory_items','inventory_movements','hr_staff_records','organization_operation_records','pharmacy_items','pharmacy_movements','doctor_schedules','doctor_appointments','ward_beds','hr_attendance','hr_leave_requests');" --config=wrangler.migration.jsonc)"
+          result="$(npx --yes wrangler@4 d1 execute habib-yar-org-test --remote --json --command="SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type='table' AND name IN ('login_rate_limits','finance_accounts','finance_entries','finance_invoices','finance_payments','inventory_items','inventory_movements','hr_staff_records','organization_operation_records','pharmacy_items','pharmacy_movements','doctor_schedules','doctor_appointments','ward_beds','hr_attendance','hr_leave_requests','ward_admissions');" --config=wrangler.migration.jsonc)"
           printf '%s' "$result"
-          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 16' >/dev/null
+          printf '%s' "$result" | jq -e '.. | objects | select(has("table_count")) | .table_count == 17' >/dev/null
 
       - name: Verify all six MAHYA workflow tables
         env:
