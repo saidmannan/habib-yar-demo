@@ -42,3 +42,9 @@ test("stale or missing events are not presented as verified live availability", 
   assert.match(organization, /p\.current_event!==null/);
   assert.match(organization, /e\.expires_at>\?/);
 });
+
+test("appointment creation rejects a doctor marked absent, ended or busy by a fresh non-expired event", () => {
+  assert.match(organization, /liveDoctorState=await db\.prepare\("SELECT event_type FROM org_operational_events/);
+  assert.match(organization, /\["absent","shift_ended","busy"\]\.includes\(liveDoctorState\.event_type\)/);
+  assert.match(organization, /Date\.now\(\)-15\*60\*1000/);
+});
