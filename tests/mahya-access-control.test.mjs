@@ -620,3 +620,9 @@ test("ward UI supports admission and discharge with bed release", () => {
   assert.ok(orgUi.includes("ترخیص و آزادسازی بستر"));
   assert.ok(orgUi.includes('api("/api/org/wards/admissions/"+admission.id,{method:"PATCH"'));
 });
+
+test("manual bed status changes cannot fake occupancy or release an active admission", () => {
+  assert.ok(organizationSource.includes('if(!["vacant","maintenance"].includes(b.status))'));
+  assert.ok(organizationSource.includes("NOT EXISTS (SELECT 1 FROM ward_admissions a WHERE a.bed_id=ward_beds.id"));
+  assert.ok(!orgUi.includes('occupied:"اشغال"'));
+});
