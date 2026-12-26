@@ -503,10 +503,10 @@ export async function handleOrganizationRequest(request,env){
    const eventPath=path==="/api/org/planning/events";
    if(!planPath&&!eventPath)return fail("مسیر پلان و عملیات پیدا نشد.",404);
    const allowedDepartment=async departmentId=>{
-    if(canManage)return true;
-    if(session.role!=="department_manager"||departmentId!==session.department_id)return false;
     const row=await db.prepare("SELECT id FROM departments WHERE id=? AND organization_id=? AND active=1").bind(departmentId,session.organization_id).first();
-    return !!row;
+    if(!row)return false;
+    if(canManage)return true;
+    return session.role==="department_manager"&&departmentId===session.department_id;
    };
    await db.prepare("CREATE TABLE IF NOT EXISTS org_resource_plans (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,department_id TEXT NOT NULL,resource_type TEXT NOT NULL CHECK(resource_type IN ('doctor','staff','room','service','equipment')),resource_name TEXT NOT NULL,specialty TEXT,location TEXT,weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6),start_time TEXT NOT NULL,end_time TEXT NOT NULL,capacity INTEGER NOT NULL DEFAULT 1 CHECK(capacity BETWEEN 1 AND 10000),effective_from TEXT NOT NULL,effective_to TEXT,active INTEGER NOT NULL DEFAULT 1,source TEXT NOT NULL DEFAULT 'manual' CHECK(source IN ('manual','his_import')),created_by TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)").run();
    await db.prepare("CREATE INDEX IF NOT EXISTS org_resource_plans_lookup ON org_resource_plans(organization_id,department_id,resource_type,weekday,active,effective_from)").run();
@@ -560,8 +560,8 @@ export async function handleOrganizationRequest(request,env){
     if(!["doctor","staff","room","service","equipment"].includes(b.resourceType)||!validText(b.resourceName,2,120)||!eventTypes.includes(b.eventType)||!Number.isFinite(eventAt)||eventAt>Date.now()+60000||eventAt<Date.now()-7*86400000||expiresAt!==null&&(!Number.isFinite(expiresAt)||expiresAt<=Date.now()||expiresAt>Date.now()+24*60*60*1000)||b.note!==undefined&&b.note!==null&&!validText(b.note,1,500))return fail("رویداد یا زمان اعتبار آن معتبر نیست.");
     let planId=null;
     if(b.planId!==undefined&&b.planId!==null){
-     const plan=await db.prepare("SELECT id FROM org_resource_plans WHERE id=? AND organization_id=? AND department_id=? AND active=1").bind(b.planId,session.organization_id,departmentId).first();
-     if(!plan)return fail("پلان فعال مرتبط پیدا نشد.",404);
+     const plan=await db.prepare("SELECT id FROM org_resource_plans WHERE id=? AND organization_id=? AND department_id=? AND resource_type=? AND resource_name=? AND active=1").bind(b.planId,session.organization_id,departmentId,b.resourceType,b.resourceName.trim()).first();
+     if(!plan)return fail("پلان فعال و مطابق با منبع رویداد پیدا نشد.",404);
      planId=plan.id;
     }
     const id=randomHex(16),createdAt=Date.now();
