@@ -184,8 +184,8 @@
       const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=false;
       const detail=$("module-detail");if(detail)detail.hidden=false;
     }
-    const map={finance:["مالی"],information:["معلومات"],pharmacy:["دواخانه"],logistics:["گدام"],hr:["منابع بشری"],laboratory:["لابراتوار"],radiology:["رادیولوژی"],reception:["پذیرش"],nursing:["پرستاری"],wards:["بسترها"],doctors:["داکتران"],equipment:["تجهیزات"],general_services:["خدمات عمومی"],public_relations:["خدمات و روابط عمومی"]};
-    setupChatModule();
+    const map={finance:["مالی","پلان"],information:["معلومات","پلان"],pharmacy:["دواخانه","پلان"],logistics:["گدام","پلان"],hr:["منابع بشری","پلان"],laboratory:["لابراتوار","پلان"],radiology:["رادیولوژی","پلان"],reception:["پذیرش","پلان"],nursing:["پرستاری","پلان"],wards:["بسترها","پلان"],doctors:["داکتران","پلان"],equipment:["تجهیزات","پلان"],general_services:["خدمات عمومی","پلان"],public_relations:["خدمات و روابط عمومی","پلان"]};
+    setupChatModule();setupPlanningModule();
     orgView.querySelectorAll(".org-module").forEach(card=>{card.hidden=user.role==="department_manager"&&card.dataset.module!=="چت با هوش مصنوعی"&&!(map[code]||[]).some(k=>(card.dataset.module||"").includes(k));});
     const detail=$("module-detail");if(detail){detail.replaceChildren();detail.hidden=true;}
     if(user.role==="owner"||user.role==="general_manager"){addPanel();loadDepartments().then(loadUsers).catch(e=>{$("org-user-status").textContent=e.message;});}
@@ -861,6 +861,56 @@
     try{await orgChatReload();}catch(e){const status=chatCard.querySelector("small");if(status)status.textContent=e.message||"تاریخچه گفتگو بارگذاری نشد.";}
   }
 
+  function setupPlanningModule(){
+    const grid=orgView.querySelector(".org-grid");if(!grid||grid.querySelector('[data-module="پلان و عملیات"]'))return;
+    const card=document.createElement("button");card.type="button";card.className="org-module";card.dataset.module="پلان و عملیات";card.dataset.detail="پلان مصوب منابع و ثبت وضعیت واقعی اجرای شیفت و خدمات.";
+    card.innerHTML="<span>▦</span><strong>پلان و عملیات</strong><small>شیفت‌ها، منابع، حضور و وضعیت جاری</small>";grid.append(card);
+  }
+  async function openResourcePlanning(){
+    const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
+    const heading=document.createElement("strong");heading.textContent="پلان و عملیات شفاخانه";heading.style.fontSize="17px";
+    const intro=document.createElement("p");intro.textContent="پلان رسمی، حضور واقعی و وضعیت جاری خدمت جداگانه ثبت می‌شوند. ثبت شیفت به‌تنهایی به معنی حاضر بودن یا ظرفیت آزاد نیست.";intro.style.cssText="font-size:12px;color:#64766f;line-height:1.8";
+    const panel=document.createElement("div");panel.style.cssText="display:grid;gap:14px;margin-top:10px";
+    const style="min-width:0;width:100%;padding:9px;border:1px solid #dce8e4;border-radius:8px;background:#fff;font:inherit;font-size:12px;box-sizing:border-box";
+    const field=(placeholder,type="text")=>{const x=document.createElement("input");x.placeholder=placeholder;x.type=type;x.style.cssText=style;return x;};
+    const select=(items)=>{const x=document.createElement("select");x.style.cssText=style;items.forEach(([value,label])=>{const o=document.createElement("option");o.value=value;o.textContent=label;x.append(o);});return x;};
+    const block=(title)=>{const box=document.createElement("section");box.style.cssText="display:grid;gap:8px;padding:12px;border:1px solid #e1ebe6;border-radius:11px";const h=document.createElement("strong");h.textContent=title;h.style.fontSize="13px";box.append(h);return box;};
+    const status=document.createElement("p");status.style.cssText="font-size:11px;margin:0";
+    const planForm=document.createElement("form");planForm.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px";
+    const planDept=select([]),resourceType=select([["doctor","داکتر"],["staff","کارمند"],["room","اتاق/معاینه‌خانه"],["service","خدمت"],["equipment","تجهیزات"]]),resourceName=field("نام داکتر یا منبع"),specialty=field("تخصص (اختیاری)"),location=field("محل/اتاق (اختیاری)"),weekday=select([["0","یک‌شنبه"],["1","دوشنبه"],["2","سه‌شنبه"],["3","چهارشنبه"],["4","پنج‌شنبه"],["5","جمعه"],["6","شنبه"]]),start=field("ساعت شروع","time"),end=field("ساعت ختم","time"),capacity=field("ظرفیت برنامه‌ریزی‌شده","number"),from=field("تاریخ آغاز اعتبار","date"),to=field("تاریخ ختم اعتبار (اختیاری)","date");
+    capacity.min="1";capacity.max="10000";capacity.value="1";
+    const planSubmit=document.createElement("button");planSubmit.type="submit";planSubmit.textContent="ثبت پلان";planSubmit.style.cssText="grid-column:1/-1;padding:10px;border:0;border-radius:8px;background:#176b58;color:white;font:inherit";
+    planForm.append(planDept,resourceType,resourceName,specialty,location,weekday,start,end,capacity,from,to,planSubmit);
+    const planBox=block("۱. پلان مصوب منابع و شیفت‌ها");planBox.append(planForm);
+    const eventForm=document.createElement("form");eventForm.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px";
+    const eventDept=select([]),eventResourceType=select([["doctor","داکتر"],["staff","کارمند"],["room","اتاق/معاینه‌خانه"],["service","خدمت"],["equipment","تجهیزات"]]),eventName=field("نام دقیق منبع"),eventType=select([["present","حاضر"],["absent","غایب"],["shift_started","شروع شیفت"],["shift_ended","پایان شیفت"],["room_open","اتاق فعال"],["room_closed","اتاق بسته"],["busy","مصروف"],["available","آزاد"],["queue_entered","ورود به صف"],["queue_called","فراخوان صف"],["service_started","شروع خدمت"],["service_completed","ختم خدمت"],["cancelled","لغو"],["no_show","عدم مراجعه"]]),expiry=field("اعتبار وضعیت تا","datetime-local"),note=field("یادداشت (اختیاری)");
+    const planChoice=select([["","بدون اتصال به پلان"]]);
+    const eventSubmit=document.createElement("button");eventSubmit.type="submit";eventSubmit.textContent="ثبت وضعیت واقعی";eventSubmit.style.cssText="grid-column:1/-1;padding:10px;border:0;border-radius:8px;background:#245d85;color:white;font:inherit";
+    eventForm.append(eventDept,eventResourceType,eventName,eventType,planChoice,expiry,note,eventSubmit);
+    const eventBox=block("۲. وضعیت واقعی حضور و عملیات");eventBox.append(eventForm);
+    const refreshButton=document.createElement("button");refreshButton.type="button";refreshButton.textContent="تازه‌سازی پلان و رویدادها";refreshButton.style.cssText="padding:9px;border:1px solid #dce8e4;border-radius:8px;background:#f5f9f7;font:inherit";
+    const planList=document.createElement("div"),eventList=document.createElement("div");planList.style.cssText=eventList.style.cssText="display:grid;gap:7px";
+    const lists=block("۳. وضعیت ثبت‌شده");lists.append(refreshButton,status,planList,eventList);panel.append(planBox,eventBox,lists);detail.append(heading,intro,panel);
+    const departments=await api("/api/org/departments");
+    const permitted=currentUser?.role==="department_manager"?departments.departments.filter(d=>d.id===currentUser.departmentId):departments.departments;
+    for(const d of permitted){for(const sel of [planDept,eventDept]){const opt=document.createElement("option");opt.value=d.id;opt.textContent=d.name;sel.append(opt);}}
+    const today=new Date(Date.now()+4.5*60*60*1000).toISOString().slice(0,10);from.value=today;expiry.value=new Date(Date.now()+60*60*1000+4.5*60*60*1000).toISOString().slice(0,16);
+    const refresh=async()=>{
+      const dept=currentUser?.role==="department_manager"?"?departmentId="+encodeURIComponent(currentUser.departmentId):"";
+      const [plans,events]=await Promise.all([api("/api/org/planning/plans"+dept),api("/api/org/planning/events"+dept)]);
+      planList.replaceChildren();eventList.replaceChildren();planChoice.replaceChildren();planChoice.add(new Option("بدون اتصال به پلان",""));
+      plans.plans.forEach(p=>{const label=p.resource_name+" — "+p.start_time+" تا "+p.end_time+" · ظرفیت "+p.capacity;planChoice.add(new Option(label,p.id));const row=document.createElement("div");row.style.cssText="padding:9px;border:1px solid #e4ece8;border-radius:8px;font-size:11px";const state=p.current_event||"وضعیت زنده تأیید نشده";row.textContent=p.resource_name+" · "+p.resource_type+" · "+["یک‌شنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنج‌شنبه","جمعه","شنبه"][p.weekday]+" · "+p.start_time+"–"+p.end_time+" · ظرفیت "+p.capacity+" · "+state+" · "+p.effective_from;planList.append(row);});
+      if(!plans.plans.length)planList.textContent="هنوز پلان مصوبی ثبت نشده است.";
+      events.events.slice(0,60).forEach(e=>{const row=document.createElement("div");row.style.cssText="padding:8px;border-bottom:1px solid #edf2ef;font-size:11px";row.textContent=e.resource_name+" · "+e.event_type+" · "+new Date(e.event_at).toLocaleString("fa-AF");eventList.append(row);});
+      if(!events.events.length)eventList.textContent="هنوز رویداد عملیاتی ثبت نشده است.";
+      status.textContent="تازه‌سازی: "+new Date(plans.asOf).toLocaleString("fa-AF")+" · وضعیت‌های منقضی‌شده به‌عنوان وضعیت زنده نمایش داده نمی‌شوند.";
+    };
+    planForm.addEventListener("submit",async e=>{e.preventDefault();planSubmit.disabled=true;try{await api("/api/org/planning/plans",{method:"POST",body:JSON.stringify({departmentId:planDept.value,resourceType:resourceType.value,resourceName:resourceName.value,specialty:specialty.value||undefined,location:location.value||undefined,weekday:Number(weekday.value),startTime:start.value,endTime:end.value,capacity:Number(capacity.value),effectiveFrom:from.value,effectiveTo:to.value||null})});resourceName.value="";status.textContent="پلان ثبت شد.";await refresh();}catch(err){status.textContent=err.message;}finally{planSubmit.disabled=false;}});
+    eventForm.addEventListener("submit",async e=>{e.preventDefault();eventSubmit.disabled=true;try{await api("/api/org/planning/events",{method:"POST",body:JSON.stringify({departmentId:eventDept.value,resourceType:eventResourceType.value,resourceName:eventName.value,eventType:eventType.value,planId:planChoice.value||null,expiresAt:expiry.value?new Date(expiry.value).getTime()-4.5*60*60*1000:null,note:note.value||undefined})});note.value="";status.textContent="وضعیت ثبت شد.";await refresh();}catch(err){status.textContent=err.message;}finally{eventSubmit.disabled=false;}});
+    refreshButton.addEventListener("click",()=>refresh().catch(e=>status.textContent=e.message));
+    await refresh();
+  }
+
   function enterModuleView(){
     const grid=orgView.querySelector(".org-grid");if(grid)grid.hidden=true;
     const heading=orgView.querySelector(".org-heading");if(heading)heading.hidden=true;
@@ -922,6 +972,7 @@
       addModuleBackButton();initializeOrganizationChat();return;
     }
     if(chatCard)hideChatCard();
+    if((card.dataset.module||"").includes("پلان و عملیات")){await openResourcePlanning();addModuleBackButton();return;}
     if((card.dataset.module||"").includes("گدام")){await openInventory();addModuleBackButton();return;}
     const code=(currentUser?.departmentId||"").split(":").pop();
     if(currentUser?.role==="general_manager"&&(card.dataset.module||"").includes("پذیرش")){await openAppointmentsWorkspace();addModuleBackButton();return;}
