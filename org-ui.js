@@ -411,9 +411,28 @@
         const createStatus=document.createElement("small");createStatus.setAttribute("role","status");panel.append(name,phone,complaint,create,createStatus);toggle.addEventListener("click",()=>{panel.hidden=!panel.hidden;});
         create.addEventListener("click",async()=>{if(!name.value.trim()||complaint.value.trim().length<3){createStatus.textContent="نام مریض و علت مراجعه را تکمیل کنید.";return;}create.disabled=true;try{const made=await api("/api/org/reception/intakes",{method:"POST",body:JSON.stringify({fullName:name.value.trim(),phone:phone.value.trim(),chiefComplaint:complaint.value.trim(),urgency:"routine"})});choosePatient({patientNumber:made.patientNumber,fullName:name.value.trim()});createStatus.textContent="پرونده ساخته شد: "+made.patientNumber+"؛ اکنون تاریخ و داکتر را تعیین کنید.";panel.hidden=true;}catch(e){createStatus.textContent=e.message;}finally{create.disabled=false;}});form.append(toggle,panel);
       }
-      const doctor=document.createElement("input");doctor.placeholder="نام داکتر";doctor.required=true;doctor.style.cssText="width:100%;min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px";
+      const doctor=document.createElement("select");doctor.required=true;doctor.style.cssText="width:100%;min-width:0;padding:10px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:12px;background:white";
+      const doctorPlaceholder=document.createElement("option");doctorPlaceholder.value="";doctorPlaceholder.textContent="برنامهٔ داکتر را انتخاب کنید";doctor.append(doctorPlaceholder);
+      const scheduleHint=document.createElement("small");scheduleHint.style.cssText="font-size:10px;color:#71877f";scheduleHint.textContent="فقط داکترانی نمایش داده می‌شوند که برنامهٔ فعال دارند؛ تاریخ و ساعت باید با همان برنامه مطابقت کند.";
+      try{
+        const scheduleData=await api("/api/org/doctors/schedule");
+        const schedules=(scheduleData.schedules||[]).filter(item=>Number(item.active)===1);
+        const seenDoctors=new Set();
+        schedules.forEach(item=>{
+          if(seenDoctors.has(item.doctor_name))return;
+          seenDoctors.add(item.doctor_name);
+          const option=document.createElement("option");option.value=item.doctor_name;
+          const days=["یکشنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنجشنبه","جمعه","شنبه"];
+          const day=days[Number(item.weekday)]||"روز نامشخص";
+          option.textContent=item.doctor_name+(item.specialty?" · "+item.specialty:"")+" · "+day+" "+item.start_time+" تا "+item.end_time+(item.location?" · "+item.location:"");
+          doctor.append(option);
+        });
+        if(!seenDoctors.size){doctor.disabled=true;status.textContent="برنامهٔ فعال داکتران ثبت نشده است؛ ابتدا مدیر داکتران باید برنامهٔ کاری را ثبت کند.";}
+      }catch(error){doctor.disabled=true;status.textContent="بارگذاری برنامهٔ داکتران ناکام شد: "+error.message;}
       const date=document.createElement("input");date.type="datetime-local";date.required=true;date.style.cssText=doctor.style.cssText;
-      const save=document.createElement("button");save.type="submit";save.textContent="ثبت نوبت";save.style.cssText="border:0;border-radius:8px;padding:10px;background:#18785f;color:white;font:inherit";form.append(doctor,date,save);detail.append(form);
+      date.min=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16);
+      const dateHint=document.createElement("small");dateHint.style.cssText="font-size:10px;color:#71877f";dateHint.textContent="زمان نوبت به وقت افغانستان بررسی می‌شود و بیرون از ساعات برنامهٔ داکتر پذیرفته نمی‌شود.";
+      const save=document.createElement("button");save.type="submit";save.textContent="ثبت نوبت";save.style.cssText="border:0;border-radius:8px;padding:10px;background:#18785f;color:white;font:inherit";form.append(doctor,scheduleHint,date,dateHint,save);detail.append(form);
       form.addEventListener("submit",async event=>{event.preventDefault();if(!selectedPatientNumber){status.textContent="ابتدا مریض را از نتایج جست‌وجو انتخاب کنید یا مریض جدید ثبت کنید.";return;}save.disabled=true;try{await api("/api/org/appointments",{method:"POST",body:JSON.stringify({patientNumber:selectedPatientNumber,doctorName:doctor.value.trim(),scheduledAt:new Date(date.value).toISOString()})});form.reset();selectedPatientNumber="";patientNumberHint.textContent="هنوز مریضی انتخاب نشده است.";status.textContent="نوبت ثبت شد.";await refresh();}catch(e){status.textContent=e.message;}finally{save.disabled=false;}});
     }
     const list=document.createElement("div");list.style.cssText="display:grid;gap:8px";detail.append(list);
@@ -422,7 +441,7 @@
       if(!data.appointments.length){const empty=document.createElement("small");empty.textContent="نوبتی ثبت نشده است.";list.append(empty);}
       data.appointments.forEach(item=>{const row=document.createElement("div");row.style.cssText="border:1px solid #e2ece7;border-radius:9px;padding:10px;display:grid;gap:6px";
         const heading=document.createElement("strong");heading.textContent="پرونده "+item.patient_number+" · "+item.doctor_name;heading.style.fontSize="12px";
-        const meta=document.createElement("small");meta.textContent=new Date(item.scheduled_at).toLocaleString()+" · "+labels[item.status];meta.style.cssText="font-size:10px;color:#71877f";
+        const meta=document.createElement("small");meta.textContent=new Intl.DateTimeFormat("fa-AF",{timeZone:"Asia/Kabul",dateStyle:"medium",timeStyle:"short"}).format(new Date(item.scheduled_at))+" · "+labels[item.status];meta.style.cssText="font-size:10px;color:#71877f";
         row.append(heading,meta);
         if(currentUser?.role!=="department_manager"||["reception","doctors"].includes((currentUser.departmentId||"").split(":").pop())){
           if(item.status==="pending"||item.status==="confirmed"){const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
