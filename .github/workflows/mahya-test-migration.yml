@@ -45,6 +45,8 @@ jobs:
           test -f migrations/0007_mahya_chat_memory.sql
           test -f migrations/0008_mahya_encrypt_chat_memory.sql
           test -f migrations/0009_mahya_patient_search_index.sql
+          test -f migrations/0010_mahya_inpatient_admissions.sql
+          test -f migrations/0011_mahya_resource_planning_and_events.sql
 
       - name: Create an explicit test-only Wrangler config
         shell: bash
