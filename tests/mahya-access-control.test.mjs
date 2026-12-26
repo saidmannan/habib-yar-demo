@@ -6,6 +6,7 @@ import { handlePatientApi } from "../mahya-patient-api.js";
 const patientApi = readFileSync(new URL("../mahya-patient-api.js", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
 const orgUi = readFileSync(new URL("../org-ui.js", import.meta.url), "utf8");
+const organizationSource = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
 
 test("general managers are denied patient access before exceptional grants are checked", () => {
   const start = patientApi.indexOf("async function canAccessPatient");
@@ -586,6 +587,6 @@ test("appointment UI uses active doctor schedules and displays appointment times
 });
 
 test("private chat conversation creation writes to the encrypted summary column", () => {
-  assert.ok(organization.includes("title,memory_summary_ciphertext,summary_message_count"));
-  assert.ok(!organization.includes("title,memory_summary,summary_message_count"));
+  assert.ok(organizationSource.includes("title,memory_summary_ciphertext,summary_message_count"));
+  assert.ok(!organizationSource.includes("title,memory_summary,summary_message_count"));
 });
