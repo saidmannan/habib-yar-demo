@@ -168,7 +168,7 @@ export async function handleOrganizationRequest(request,env){
   if(path==="/api/org/chat/conversations"&&method==="POST"){
    const b=await bodyJson(request),title=typeof b.title==="string"?b.title.trim().slice(0,80):"گفتگوی تازه";
    const id=randomHex(16),now=Date.now();
-   await db.prepare("INSERT INTO org_chat_conversations (id,organization_id,user_id,title,memory_summary,summary_message_count,created_at,updated_at) VALUES (?,?,?,?,'',0,?,?)").bind(id,session.organization_id,session.user_id,title||"گفتگوی تازه",now,now).run();
+   await db.prepare("INSERT INTO org_chat_conversations (id,organization_id,user_id,title,memory_summary_ciphertext,summary_message_count,created_at,updated_at) VALUES (?,?,?,?,'',0,?,?)").bind(id,session.organization_id,session.user_id,title||"گفتگوی تازه",now,now).run();
    await audit(db,session.organization_id,session.user_id,"ai_conversation_created","ai_conversation",id,session.department_id);
    return json({conversation:{id,title:title||"گفتگوی تازه",created_at:now,updated_at:now}},201);
   }
