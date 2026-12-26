@@ -26,6 +26,7 @@ test("planning API is tenant-scoped and validates active department membership",
   assert.match(organization, /WHERE id=\? AND organization_id=\? AND active=1/);
   assert.match(organization, /return session\.role==="department_manager"&&departmentId===session\.department_id/);
   assert.match(organization, /WHERE p\.organization_id=\?/);
+  assert.equal((organization.match(/url\.searchParams\.get\("departmentId"\)\|\|\(session\.role==="department_manager"\?session\.department_id:null\)/g)||[]).length, 2);
 });
 
 test("operational events require a bounded expiry, are audited and use an allowlist", () => {
