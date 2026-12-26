@@ -893,6 +893,22 @@ export async function handleOrganizationRequest(request,env){
    if(match&&method==="PATCH"){
     const b=await bodyJson(request);
     if(!["confirmed","completed","cancelled"].includes(b.status))return fail("وضعیت نوبت معتبر نیست.");
+    if(b.status==="confirmed"){
+     const appointment=await db.prepare("SELECT doctor_name,scheduled_at FROM doctor_appointments WHERE id=? AND organization_id=? AND status='pending'").bind(match[1],session.organization_id).first();
+     if(!appointment)return fail("نوبت در حالت انتظار پیدا نشد.",404);
+     const timeZone=env.ORG_TIME_ZONE||"Asia/Kabul",scheduledDate=new Date(appointment.scheduled_at);
+     const parts=new Intl.DateTimeFormat("en-US",{timeZone,weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(scheduledDate);
+     const dateParts=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(scheduledDate);
+     const part=(items,key)=>items.find(x=>x.type===key)?.value||"";
+     const weekday={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6}[part(parts,"weekday")],clock=part(parts,"hour")+":"+part(parts,"minute"),day=part(dateParts,"year")+"-"+part(dateParts,"month")+"-"+part(dateParts,"day");
+     const central=await db.prepare("SELECT id FROM org_resource_plans WHERE organization_id=? AND department_id=? AND resource_type='doctor' AND active=1 LIMIT 1").bind(session.organization_id,doctorsId).first();
+     const eligible=central
+      ?await db.prepare("SELECT id FROM org_resource_plans WHERE organization_id=? AND department_id=? AND resource_type='doctor' AND resource_name=? AND active=1 AND weekday=? AND start_time<=? AND end_time>? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) LIMIT 1").bind(session.organization_id,doctorsId,appointment.doctor_name,weekday,clock,clock,day,day).first()
+      :await db.prepare("SELECT id FROM doctor_schedules WHERE organization_id=? AND doctor_name=? AND active=1 AND weekday=? AND start_time<=? AND end_time>? LIMIT 1").bind(session.organization_id,appointment.doctor_name,weekday,clock,clock).first();
+     if(!eligible)return fail("پلان داکتر برای زمان این نوبت دیگر معتبر نیست؛ پلان را بررسی کنید.",409);
+     const state=await db.prepare("SELECT event_type FROM org_operational_events WHERE organization_id=? AND department_id=? AND resource_type='doctor' AND resource_name=? AND event_type IN ('present','absent','shift_started','shift_ended','busy','available') AND event_at>? AND (expires_at IS NULL OR expires_at>?) ORDER BY event_at DESC LIMIT 1").bind(session.organization_id,doctorsId,appointment.doctor_name,Date.now()-15*60*1000,Date.now()).first();
+     if(!state||!["present","shift_started","available"].includes(state.event_type))return fail("حضور و آماده‌بودن داکتر با وضعیت زنده و تازه تأیید نشده است؛ نوبت قطعی ساخته نشد.",409);
+    }
     const changedAt=Date.now();
     const allowedFrom=b.status==="confirmed"?["pending"]:b.status==="completed"?["confirmed"]:["pending","confirmed"];
     const statusSlots=allowedFrom.map(()=>"?").join(",");
