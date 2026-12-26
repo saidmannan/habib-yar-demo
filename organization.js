@@ -864,6 +864,8 @@ export async function handleOrganizationRequest(request,env){
     const localTime=localPart("hour")+":"+localPart("minute");
     const scheduledDoctor=await db.prepare("SELECT id FROM doctor_schedules WHERE organization_id=? AND doctor_name=? AND active=1 AND weekday=? AND start_time<=? AND end_time>? LIMIT 1").bind(session.organization_id,doctorName,weekday,localTime,localTime).first();
     if(!scheduledDoctor)return fail("این داکتر در روز و ساعت انتخاب‌شده برنامه فعال ندارد.",409);
+    const liveDoctorState=await db.prepare("SELECT event_type FROM org_operational_events WHERE organization_id=? AND department_id=? AND resource_type='doctor' AND resource_name=? AND event_at>? AND expires_at>? ORDER BY event_at DESC LIMIT 1").bind(session.organization_id,doctorsId,doctorName,Date.now()-15*60*1000,Date.now()).first();
+    if(liveDoctorState&&["absent","shift_ended","busy"].includes(liveDoctorState.event_type))return fail("بر اساس آخرین وضعیت ثبت‌شده، این داکتر فعلاً برای نوبت‌دهی در دسترس تأیید نشده است؛ لطفاً گزینهٔ دیگری انتخاب کنید یا وضعیت را با مسئول بخش بررسی نمایید.",409);
     const conflict=await db.prepare("SELECT id FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed') LIMIT 1").bind(session.organization_id,doctorName,scheduledAt).first();
     if(conflict)return fail("برای این داکتر در همین زمان نوبت دیگری ثبت شده است.",409);
     const patient=await db.prepare("SELECT id FROM patients WHERE organization_id=? AND patient_number=?").bind(session.organization_id,patientNumber).first();
