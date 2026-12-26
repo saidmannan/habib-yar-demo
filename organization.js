@@ -641,6 +641,55 @@ export async function handleOrganizationRequest(request,env){
   }
 
 
+  if(path.startsWith("/api/org/wards/admissions")){
+   const wardsId=session.organization_id+":wards",isWardManager=session.role==="department_manager"&&session.department_id===wardsId;
+   if(!isWardManager&&session.role!=="owner")return fail("دسترسی به مدیریت بستری‌ها مجاز نیست.",403);
+   await db.prepare("CREATE TABLE IF NOT EXISTS ward_beds (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,ward_name TEXT NOT NULL,room_number TEXT NOT NULL,bed_number TEXT NOT NULL,bed_type TEXT,status TEXT NOT NULL DEFAULT 'vacant' CHECK(status IN ('vacant','occupied','maintenance')),notes TEXT,created_by TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(organization_id,ward_name,room_number,bed_number))").run();
+   await db.prepare("CREATE TABLE IF NOT EXISTS ward_admissions (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,patient_id TEXT NOT NULL,encounter_id TEXT NOT NULL,bed_id TEXT NOT NULL,admission_status TEXT NOT NULL DEFAULT 'admitted' CHECK(admission_status IN ('admitted','discharged','cancelled')),admitted_at INTEGER NOT NULL,discharged_at INTEGER,created_by TEXT NOT NULL,updated_at INTEGER NOT NULL,FOREIGN KEY(patient_id,organization_id) REFERENCES patients(id,organization_id),FOREIGN KEY(encounter_id,organization_id) REFERENCES patient_encounters(id,organization_id),FOREIGN KEY(bed_id) REFERENCES ward_beds(id))").run();
+   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS ward_admissions_one_active_bed ON ward_admissions(organization_id,bed_id) WHERE admission_status='admitted'").run();
+   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS ward_admissions_one_active_patient ON ward_admissions(organization_id,patient_id) WHERE admission_status='admitted'").run();
+   await db.prepare("CREATE INDEX IF NOT EXISTS ward_admissions_org_status ON ward_admissions(organization_id,admission_status,admitted_at DESC)").run();
+   if(path==="/api/org/wards/admissions"&&method==="GET"){
+    const rows=await db.prepare("SELECT a.id,a.patient_id,a.encounter_id,a.admitted_at,b.id AS bed_id,b.ward_name,b.room_number,b.bed_number,b.bed_type,p.patient_number FROM ward_admissions a JOIN patients p ON p.id=a.patient_id AND p.organization_id=a.organization_id JOIN ward_beds b ON b.id=a.bed_id AND b.organization_id=a.organization_id WHERE a.organization_id=? AND a.admission_status='admitted' ORDER BY a.admitted_at DESC LIMIT 200").bind(session.organization_id).all();
+    return json({admissions:rows.results||[]});
+   }
+   if(path==="/api/org/wards/admissions"&&method==="POST"){
+    if(!isWardManager)return fail("فقط مدیر بخش بسترها می‌تواند بستری جدید ثبت کند.",403);
+    const b=await bodyJson(request);
+    if(!validText(b.patientNumber,2,40)||!validText(b.bedId,32,32)||!/^[a-f0-9]{32}$/i.test(b.bedId))return fail("شماره پرونده و بستر معتبر را انتخاب کنید.");
+    const patient=await db.prepare("SELECT id,patient_number FROM patients WHERE organization_id=? AND patient_number=? AND status='active'").bind(session.organization_id,b.patientNumber.trim()).first();
+    if(!patient)return fail("پرونده فعال با این شماره پیدا نشد.",404);
+    const encounter=await db.prepare("SELECT id,encounter_type FROM patient_encounters WHERE organization_id=? AND patient_id=? AND status IN ('open','in_progress','waiting') ORDER BY opened_at DESC LIMIT 1").bind(session.organization_id,patient.id).first();
+    if(!encounter)return fail("برای این مریض مراجعه فعال وجود ندارد؛ ابتدا پذیرش باید مراجعه را ثبت کند.",409);
+    if(encounter.encounter_type==="inpatient")return fail("این مراجعه قبلاً بستری ثبت شده است.",409);
+    const bed=await db.prepare("SELECT id FROM ward_beds WHERE id=? AND organization_id=? AND status='vacant'").bind(b.bedId,session.organization_id).first();
+    if(!bed)return fail("بستر خالی پیدا نشد؛ فهرست بسترها را تازه کنید.",409);
+    const id=randomHex(16),now=Date.now();
+    const result=await db.batch([
+     db.prepare("INSERT INTO ward_admissions (id,organization_id,patient_id,encounter_id,bed_id,admission_status,admitted_at,created_by,updated_at) SELECT ?,?,?,?,?, 'admitted',?,?,? WHERE EXISTS (SELECT 1 FROM patients WHERE id=? AND organization_id=? AND status='active') AND EXISTS (SELECT 1 FROM patient_encounters WHERE id=? AND organization_id=? AND patient_id=? AND status IN ('open','in_progress','waiting')) AND EXISTS (SELECT 1 FROM ward_beds WHERE id=? AND organization_id=? AND status='vacant')").bind(id,session.organization_id,patient.id,encounter.id,bed.id,now,session.user_id,now,patient.id,session.organization_id,encounter.id,session.organization_id,patient.id,bed.id,session.organization_id),
+     db.prepare("UPDATE ward_beds SET status='occupied',updated_at=? WHERE id=? AND organization_id=? AND status='vacant' AND EXISTS (SELECT 1 FROM ward_admissions WHERE id=? AND organization_id=? AND admission_status='admitted')").bind(now,bed.id,session.organization_id,id,session.organization_id),
+     db.prepare("UPDATE patient_encounters SET encounter_type='inpatient',status='in_progress' WHERE id=? AND organization_id=? AND patient_id=? AND status IN ('open','in_progress','waiting') AND EXISTS (SELECT 1 FROM ward_admissions WHERE id=? AND organization_id=? AND admission_status='admitted')").bind(encounter.id,session.organization_id,patient.id,id,session.organization_id),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'ward_admission',?,?,?,? WHERE EXISTS (SELECT 1 FROM ward_admissions WHERE id=? AND organization_id=? AND admission_status='admitted')").bind(session.organization_id,session.user_id,"patient_admitted",id,wardsId,JSON.stringify({bedId:bed.id,encounterId:encounter.id}),now,id,session.organization_id)
+    ]);
+    if(!result[0]?.meta?.changes||!result[1]?.meta?.changes||!result[2]?.meta?.changes)return fail("ثبت بستری کامل نشد؛ وضعیت مریض و بستر را تازه کنید.",409);
+    return json({ok:true,id,patientNumber:patient.patient_number},201);
+   }
+   const match=path.match(/^\/api\/org\/wards\/admissions\/([a-f0-9]{32})$/i);
+   if(match&&method==="PATCH"){
+    if(!isWardManager)return fail("فقط مدیر بخش بسترها می‌تواند ترخیص را ثبت کند.",403);
+    const now=Date.now(),id=match[1];
+    const result=await db.batch([
+     db.prepare("UPDATE ward_admissions SET admission_status='discharged',discharged_at=?,updated_at=? WHERE id=? AND organization_id=? AND admission_status='admitted'").bind(now,now,id,session.organization_id),
+     db.prepare("UPDATE ward_beds SET status='vacant',updated_at=? WHERE organization_id=? AND id=(SELECT bed_id FROM ward_admissions WHERE id=? AND organization_id=? AND admission_status='discharged') AND status='occupied' AND NOT EXISTS (SELECT 1 FROM ward_admissions a WHERE a.organization_id=? AND a.bed_id=ward_beds.id AND a.admission_status='admitted')").bind(now,session.organization_id,id,session.organization_id,session.organization_id),
+     db.prepare("UPDATE patient_encounters SET status='completed',closed_at=? WHERE organization_id=? AND id=(SELECT encounter_id FROM ward_admissions WHERE id=? AND organization_id=? AND admission_status='discharged') AND encounter_type='inpatient' AND status IN ('open','in_progress','waiting')").bind(now,session.organization_id,id,session.organization_id),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,created_at) SELECT ?,?,?,'ward_admission',?,?,? WHERE EXISTS (SELECT 1 FROM ward_admissions WHERE id=? AND organization_id=? AND admission_status='discharged' AND discharged_at=?)").bind(session.organization_id,session.user_id,"patient_discharged",id,wardsId,now,id,session.organization_id,now)
+    ]);
+    if(!result[0]?.meta?.changes)return fail("بستری فعال پیدا نشد یا قبلاً ترخیص شده است.",404);
+    return json({ok:true,bedReleased:!!result[1]?.meta?.changes});
+   }
+   return fail("مسیر بستری‌ها پیدا نشد.",404);
+  }
+
   if(path.startsWith("/api/org/wards/beds")){
    const wardsId=session.organization_id+":wards";
    if(!canManage&&!(session.role==="department_manager"&&session.department_id===wardsId))return fail("دسترسی به مدیریت بسترها مجاز نیست.",403);
