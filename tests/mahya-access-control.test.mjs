@@ -26,7 +26,7 @@ test("owner clinical record access is read-only and general managers are exclude
 test("deployed Worker embeds the current organization UI source", () => {
   const marker = "const ORG_UI_JS = ";
   const start = worker.indexOf(marker);
-  const end = worker.indexOf(";\nconst APP_JS", start + marker.length);
+  const end = worker.indexOf(";\nconst MANAGEMENT_HTML", start + marker.length);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const embedded = JSON.parse(worker.slice(start + marker.length, end));
