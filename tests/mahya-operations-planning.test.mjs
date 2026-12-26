@@ -70,3 +70,10 @@ test("operational event plan choices are filtered to the selected department and
   assert.match(ui, /option\.dataset\.resourceName=p\.resource_name/);
   assert.match(ui, /eventDept\.addEventListener\("change",filterPlanChoices\)/);
 });
+
+test("owner must explicitly choose a department for plans and operational events", () => {
+  const ui = readFileSync(new URL("../org-ui.js", import.meta.url), "utf8");
+  assert.match(ui, /planDept\.add\(new Option\("انتخاب بخش",""\)\)/);
+  assert.match(ui, /eventDept\.add\(new Option\("انتخاب بخش",""\)\)/);
+  assert.match(ui, /planDept\.required=true;eventDept\.required=true/);
+});
