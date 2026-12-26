@@ -522,7 +522,7 @@ export async function handleOrganizationRequest(request,env){
    if(planPath&&method==="POST"){
     const b=await bodyJson(request),weekday=Number(b.weekday),capacity=Number(b.capacity??1),departmentId=String(b.departmentId||"");
     if(!await allowedDepartment(departmentId))return fail("فقط مسئول مجاز همان بخش می‌تواند پلان آن را ثبت کند.",403);
-    if(!["doctor","staff","room","service","equipment"].includes(b.resourceType)||!validText(b.resourceName,2,120)||!Number.isInteger(weekday)||weekday<0||weekday>6||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(b.startTime||"")||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(b.endTime||"")||b.endTime<=b.startTime||!Number.isInteger(capacity)||capacity<1||capacity>10000||!validDateOnly(b.effectiveFrom)||b.effectiveTo!==undefined&&b.effectiveTo!==null&&!validDateOnly(b.effectiveTo)||b.effectiveTo&&b.effectiveTo<b.effectiveFrom)return fail("نوع منبع، روز، ساعت، ظرفیت یا تاریخ اعتبار پلان معتبر نیست.");
+    if(!["doctor","staff","room","service","equipment"].includes(b.resourceType)||!validText(b.resourceName,2,120)||!Number.isInteger(weekday)||weekday<0||weekday>6||!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime||"")||!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.endTime||"")||b.endTime<=b.startTime||!Number.isInteger(capacity)||capacity<1||capacity>10000||!validDateOnly(b.effectiveFrom)||b.effectiveTo!==undefined&&b.effectiveTo!==null&&!validDateOnly(b.effectiveTo)||b.effectiveTo&&b.effectiveTo<b.effectiveFrom)return fail("نوع منبع، روز، ساعت، ظرفیت یا تاریخ اعتبار پلان معتبر نیست.");
     if(b.specialty!==undefined&&!validText(b.specialty,2,100))return fail("تخصص معتبر نیست.");
     const id=randomHex(16),now=Date.now();
     await db.batch([
@@ -531,7 +531,7 @@ export async function handleOrganizationRequest(request,env){
     ]);
     return json({ok:true,id},201);
    }
-   const planMatch=path.match(/^\\/api\\/org\\/planning\\/plans\\/([a-f0-9]{32})$/i);
+   const planMatch=path.match(/^\/api\/org\/planning\/plans\/([a-f0-9]{32})$/i);
    if(planMatch&&method==="PATCH"){
     const b=await bodyJson(request);
     if(typeof b.active!=="boolean")return fail("وضعیت پلان معتبر نیست.");
