@@ -576,3 +576,11 @@ test("owner UI can run the legacy patient search reindex until all pages complet
   assert.match(orgUi, /patients\/search\/reindex\?after=/);
   assert.match(orgUi, /if\(result\.complete\)break/);
 });
+
+
+test("appointment UI uses active doctor schedules and displays appointment times in Afghanistan time", () => {
+  assert.match(orgUi, /api\\("\\/api\\/org\\/doctors\\/schedule"\\)/);
+  assert.match(orgUi, /document\\.createElement\\("select"\\);doctor\\.required=true/);
+  assert.match(orgUi, /timeZone:"Asia\\/Kabul"/);
+  assert.match(orgUi, /بیرون از ساعات برنامهٔ داکتر پذیرفته نمی‌شود/);
+});
