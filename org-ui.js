@@ -884,7 +884,7 @@
     const planBox=block("۱. پلان مصوب منابع و شیفت‌ها");planBox.append(planForm);
     const eventForm=document.createElement("form");eventForm.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px";
     const eventDept=select([]),eventResourceType=select([["doctor","داکتر"],["staff","کارمند"],["room","اتاق/معاینه‌خانه"],["service","خدمت"],["equipment","تجهیزات"]]),eventName=field("نام دقیق منبع"),eventType=select([["present","حاضر"],["absent","غایب"],["shift_started","شروع شیفت"],["shift_ended","پایان شیفت"],["room_open","اتاق فعال"],["room_closed","اتاق بسته"],["busy","مصروف"],["available","آزاد"],["queue_entered","ورود به صف"],["queue_called","فراخوان صف"],["service_started","شروع خدمت"],["service_completed","ختم خدمت"],["cancelled","لغو"],["no_show","عدم مراجعه"]]),expiry=field("اعتبار وضعیت تا","datetime-local"),note=field("یادداشت (اختیاری)");
-    const planChoice=select([["","بدون اتصال به پلان"]]);
+    const planChoice=select([["","بدون اتصال به پلان"]]);expiry.required=true;
     const eventSubmit=document.createElement("button");eventSubmit.type="submit";eventSubmit.textContent="ثبت وضعیت واقعی";eventSubmit.style.cssText="grid-column:1/-1;padding:10px;border:0;border-radius:8px;background:#245d85;color:white;font:inherit";
     eventForm.append(eventDept,eventResourceType,eventName,eventType,planChoice,expiry,note,eventSubmit);
     const eventBox=block("۲. وضعیت واقعی حضور و عملیات");eventBox.append(eventForm);
@@ -906,7 +906,7 @@
       status.textContent="تازه‌سازی: "+new Date(plans.asOf).toLocaleString("fa-AF")+" · وضعیت‌های منقضی‌شده به‌عنوان وضعیت زنده نمایش داده نمی‌شوند.";
     };
     planForm.addEventListener("submit",async e=>{e.preventDefault();planSubmit.disabled=true;try{await api("/api/org/planning/plans",{method:"POST",body:JSON.stringify({departmentId:planDept.value,resourceType:resourceType.value,resourceName:resourceName.value,specialty:specialty.value||undefined,location:location.value||undefined,weekday:Number(weekday.value),startTime:start.value,endTime:end.value,capacity:Number(capacity.value),effectiveFrom:effectiveFrom.value,effectiveTo:effectiveTo.value||null})});resourceName.value="";status.textContent="پلان ثبت شد.";await refresh();}catch(err){status.textContent=err.message;}finally{planSubmit.disabled=false;}});
-    eventForm.addEventListener("submit",async e=>{e.preventDefault();eventSubmit.disabled=true;try{await api("/api/org/planning/events",{method:"POST",body:JSON.stringify({departmentId:eventDept.value,resourceType:eventResourceType.value,resourceName:eventName.value,eventType:eventType.value,planId:planChoice.value||null,expiresAt:expiry.value?new Date(expiry.value).getTime()-4.5*60*60*1000:null,note:note.value||undefined})});note.value="";status.textContent="وضعیت ثبت شد.";await refresh();}catch(err){status.textContent=err.message;}finally{eventSubmit.disabled=false;}});
+    eventForm.addEventListener("submit",async e=>{e.preventDefault();eventSubmit.disabled=true;try{await api("/api/org/planning/events",{method:"POST",body:JSON.stringify({departmentId:eventDept.value,resourceType:eventResourceType.value,resourceName:eventName.value,eventType:eventType.value,planId:planChoice.value||null,expiresAt:kabulEpoch(expiry.value),note:note.value||undefined})});note.value="";status.textContent="وضعیت ثبت شد.";await refresh();}catch(err){status.textContent=err.message;}finally{eventSubmit.disabled=false;}});
     refreshButton.addEventListener("click",()=>refresh().catch(e=>status.textContent=e.message));
     await refresh();
   }
