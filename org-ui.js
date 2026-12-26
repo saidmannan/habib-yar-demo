@@ -329,7 +329,7 @@
   async function openBedsWorkspace(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent="بسترها و اتاق‌ها — مدیریت ظرفیت";
-    const intro=document.createElement("p");intro.textContent="ثبت بستر، بستری‌سازی مریض دارای پرونده و مراجعهٔ فعال، و ترخیص با آزادسازی بستر.");
+    const intro=document.createElement("p");intro.textContent="ثبت بستر، بستری‌سازی مریض دارای پرونده و مراجعهٔ فعال، و ترخیص با آزادسازی بستر.";
     const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
     const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
     const field=placeholder=>{const x=document.createElement("input");x.placeholder=placeholder;x.required=true;x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
