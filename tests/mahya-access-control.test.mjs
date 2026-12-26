@@ -607,3 +607,16 @@ test("doctor schedule screen describes and aggregates all appointment slots", ()
   assert.ok(orgUi.includes("groupedSchedules.get(item.doctor_name).push(item)"));
   assert.ok(!orgUi.includes("این بخش هنوز نوبت‌دهی مریضان و تأیید ملاقات را انجام نمی‌دهد"));
 });
+
+test("inpatient admission is restricted to ward managers and requires active patient encounter and vacant bed", () => {
+  assert.ok(organizationSource.includes('session.role==="department_manager"&&session.department_id===wardsId'));
+  assert.ok(organizationSource.includes("status='vacant'"));
+  assert.ok(organizationSource.includes("encounter_type='inpatient'"));
+  assert.ok(organizationSource.includes("ward_admissions_one_active_bed"));
+  assert.ok(organizationSource.includes("ward_admissions_one_active_patient"));
+});
+test("ward UI supports admission and discharge with bed release", () => {
+  assert.ok(orgUi.includes('api("/api/org/wards/admissions",{method:"POST"'));
+  assert.ok(orgUi.includes("ترخیص و آزادسازی بستر"));
+  assert.ok(orgUi.includes('api("/api/org/wards/admissions/"+admission.id,{method:"PATCH"'));
+});
