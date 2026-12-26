@@ -858,12 +858,18 @@ export async function handleOrganizationRequest(request,env){
     if(session.role!=="department_manager"||!managerAllowed)return fail("فقط پذیرش یا مدیر داکتران می‌تواند نوبت ثبت کند.",403);
     const b=await bodyJson(request),patientNumber=String(b.patientNumber||"").trim(),doctorName=String(b.doctorName||"").trim(),scheduledAt=Date.parse(b.scheduledAt);
     if(!validText(patientNumber,2,40)||!validText(doctorName,2,120)||!Number.isFinite(scheduledAt)||scheduledAt<Date.now()-60000||scheduledAt%60000!==0)return fail("شماره پرونده، نام داکتر و زمان آینده را دقیق تا دقیقه وارد کنید.");
-    const localParts=new Intl.DateTimeFormat("en-US",{timeZone:env.ORG_TIME_ZONE||"Asia/Kabul",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(scheduledAt));
-    const localPart=key=>localParts.find(part=>part.type===key)?.value||"";
-    const weekday={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6}[localPart("weekday")];
-    const localTime=localPart("hour")+":"+localPart("minute");
-    const scheduledDoctor=await db.prepare("SELECT id FROM doctor_schedules WHERE organization_id=? AND doctor_name=? AND active=1 AND weekday=? AND start_time<=? AND end_time>? LIMIT 1").bind(session.organization_id,doctorName,weekday,localTime,localTime).first();
-    if(!scheduledDoctor)return fail("این داکتر در روز و ساعت انتخاب‌شده برنامه فعال ندارد.",409);
+    const timeZone=env.ORG_TIME_ZONE||"Asia/Kabul";
+    const localParts=new Intl.DateTimeFormat("en-US",{timeZone,weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(scheduledAt));
+    const dateParts=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(scheduledAt));
+    const localPart=(parts,key)=>parts.find(part=>part.type===key)?.value||"";
+    const weekday={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6}[localPart(localParts,"weekday")];
+    const localTime=localPart(localParts,"hour")+":"+localPart(localParts,"minute");
+    const localDate=localPart(dateParts,"year")+"-"+localPart(dateParts,"month")+"-"+localPart(dateParts,"day");
+    const centralPlanExists=await db.prepare("SELECT id FROM org_resource_plans WHERE organization_id=? AND department_id=? AND resource_type='doctor' AND active=1 LIMIT 1").bind(session.organization_id,doctorsId).first();
+    const scheduledDoctor=centralPlanExists
+     ?await db.prepare("SELECT id FROM org_resource_plans WHERE organization_id=? AND department_id=? AND resource_type='doctor' AND resource_name=? AND active=1 AND weekday=? AND start_time<=? AND end_time>? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) LIMIT 1").bind(session.organization_id,doctorsId,doctorName,weekday,localTime,localTime,localDate,localDate).first()
+     :await db.prepare("SELECT id FROM doctor_schedules WHERE organization_id=? AND doctor_name=? AND active=1 AND weekday=? AND start_time<=? AND end_time>? LIMIT 1").bind(session.organization_id,doctorName,weekday,localTime,localTime).first();
+    if(!scheduledDoctor)return fail("این داکتر در پلان رسمی و تاریخ انتخاب‌شده برنامه فعال ندارد.",409);
     const liveDoctorState=await db.prepare("SELECT event_type FROM org_operational_events WHERE organization_id=? AND department_id=? AND resource_type='doctor' AND resource_name=? AND event_at>? AND expires_at>? ORDER BY event_at DESC LIMIT 1").bind(session.organization_id,doctorsId,doctorName,Date.now()-15*60*1000,Date.now()).first();
     if(liveDoctorState&&["absent","shift_ended","busy"].includes(liveDoctorState.event_type))return fail("بر اساس آخرین وضعیت ثبت‌شده، این داکتر فعلاً برای نوبت‌دهی در دسترس تأیید نشده است؛ لطفاً گزینهٔ دیگری انتخاب کنید یا وضعیت را با مسئول بخش بررسی نمایید.",409);
     const conflict=await db.prepare("SELECT id FROM doctor_appointments WHERE organization_id=? AND doctor_name=? AND scheduled_at=? AND status IN ('pending','confirmed') LIMIT 1").bind(session.organization_id,doctorName,scheduledAt).first();
