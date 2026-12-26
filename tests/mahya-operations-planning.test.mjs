@@ -62,3 +62,11 @@ test("an appointment cannot be confirmed without a fresh positive doctor state",
   assert.match(organization, /!state\|\|!\["present","shift_started","available"\]\.includes\(state\.event_type\)/);
   assert.match(organization, /پلان داکتر برای زمان این نوبت دیگر معتبر نیست/);
 });
+
+test("operational event plan choices are filtered to the selected department and exact resource", () => {
+  const ui = readFileSync(new URL("../org-ui.js", import.meta.url), "utf8");
+  assert.match(ui, /option\.dataset\.department=p\.department_id/);
+  assert.match(ui, /option\.dataset\.resourceType=p\.resource_type/);
+  assert.match(ui, /option\.dataset\.resourceName=p\.resource_name/);
+  assert.match(ui, /eventDept\.addEventListener\("change",filterPlanChoices\)/);
+});
