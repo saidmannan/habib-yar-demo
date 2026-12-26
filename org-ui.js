@@ -311,6 +311,14 @@
         leaveList.append(row);
       });
     };
+    const filterPlanChoices=()=>{
+      const selected=planChoice.value;
+      [...planChoice.options].slice(1).forEach(option=>{
+        option.hidden=!!((eventDept.value&&option.dataset.department!==eventDept.value)||(eventResourceType.value&&option.dataset.resourceType!==eventResourceType.value)||(eventName.value.trim()&&option.dataset.resourceName!==eventName.value.trim()));
+      });
+      if(selected&&[...planChoice.options].some(o=>o.value===selected&&!o.hidden))planChoice.value=selected;else planChoice.value="";
+    };
+    eventDept.addEventListener("change",filterPlanChoices);eventResourceType.addEventListener("change",filterPlanChoices);eventName.addEventListener("input",filterPlanChoices);
     const refresh=async()=>{try{const data=await api("/api/org/hr/staff");staffCache=data.staff||[];staffList.replaceChildren();fillStaff(attendanceStaff);fillStaff(leaveStaff);
       if(!staffCache.length){const empty=document.createElement("small");empty.textContent="هنوز کارمندی ثبت نشده است.";staffList.append(empty);}
       staffCache.forEach(person=>{const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid #e2ece7;border-radius:9px;padding:9px";
@@ -900,7 +908,8 @@
       const dept=currentUser?.role==="department_manager"?"?departmentId="+encodeURIComponent(currentUser.departmentId):"";
       const [plans,events]=await Promise.all([api("/api/org/planning/plans"+dept),api("/api/org/planning/events"+dept)]);
       planList.replaceChildren();eventList.replaceChildren();planChoice.replaceChildren();planChoice.add(new Option("بدون اتصال به پلان",""));
-      plans.plans.forEach(p=>{const label=p.resource_name+" — "+p.start_time+" تا "+p.end_time+" · ظرفیت "+p.capacity;planChoice.add(new Option(label,p.id));const row=document.createElement("div");row.style.cssText="padding:9px;border:1px solid #e4ece8;border-radius:8px;font-size:11px";const state=p.current_event||"وضعیت زنده تأیید نشده";row.textContent=p.resource_name+" · "+p.resource_type+" · "+["یک‌شنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنج‌شنبه","جمعه","شنبه"][p.weekday]+" · "+p.start_time+"–"+p.end_time+" · ظرفیت "+p.capacity+" · "+state+" · "+p.effective_from;planList.append(row);});
+      plans.plans.forEach(p=>{const label=p.resource_name+" — "+p.start_time+" تا "+p.end_time+" · ظرفیت "+p.capacity;const option=new Option(label,p.id);option.dataset.department=p.department_id;option.dataset.resourceType=p.resource_type;option.dataset.resourceName=p.resource_name;planChoice.add(option);const row=document.createElement("div");row.style.cssText="padding:9px;border:1px solid #e4ece8;border-radius:8px;font-size:11px";const state=p.current_event||"وضعیت زنده تأیید نشده";row.textContent=p.resource_name+" · "+p.resource_type+" · "+["یک‌شنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنج‌شنبه","جمعه","شنبه"][p.weekday]+" · "+p.start_time+"–"+p.end_time+" · ظرفیت "+p.capacity+" · "+state+" · "+p.effective_from;planList.append(row);});
+      filterPlanChoices();
       if(!plans.plans.length)planList.textContent="هنوز پلان مصوبی ثبت نشده است.";
       events.events.slice(0,60).forEach(e=>{const row=document.createElement("div");row.style.cssText="padding:8px;border-bottom:1px solid #edf2ef;font-size:11px";row.textContent=e.resource_name+" · "+e.event_type+" · "+new Date(e.event_at).toLocaleString("fa-AF");eventList.append(row);});
       if(!events.events.length)eventList.textContent="هنوز رویداد عملیاتی ثبت نشده است.";
