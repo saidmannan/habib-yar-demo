@@ -584,3 +584,8 @@ test("appointment UI uses active doctor schedules and displays appointment times
   assert.ok(orgUi.includes('timeZone:"Asia/Kabul"'));
   assert.ok(orgUi.includes("بیرون از ساعات برنامهٔ داکتر پذیرفته نمی‌شود"));
 });
+
+test("private chat conversation creation writes to the encrypted summary column", () => {
+  assert.ok(organization.includes("title,memory_summary_ciphertext,summary_message_count"));
+  assert.ok(!organization.includes("title,memory_summary,summary_message_count"));
+});
