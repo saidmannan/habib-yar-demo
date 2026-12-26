@@ -513,7 +513,7 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE TABLE IF NOT EXISTS org_operational_events (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,department_id TEXT NOT NULL,plan_id TEXT,resource_type TEXT NOT NULL,resource_name TEXT NOT NULL,event_type TEXT NOT NULL CHECK(event_type IN ('present','absent','shift_started','shift_ended','room_open','room_closed','busy','available','queue_entered','queue_called','service_started','service_completed','cancelled','no_show')),event_at INTEGER NOT NULL,expires_at INTEGER,source TEXT NOT NULL DEFAULT 'manual' CHECK(source IN ('manual','his_import','system')),actor_user_id TEXT,note TEXT,created_at INTEGER NOT NULL,FOREIGN KEY(plan_id) REFERENCES org_resource_plans(id))").run();
    await db.prepare("CREATE INDEX IF NOT EXISTS org_operational_events_latest ON org_operational_events(organization_id,department_id,resource_type,resource_name,event_at DESC)").run();
    if(planPath&&method==="GET"){
-    const requestedDepartment=url.searchParams.get("departmentId");
+    const requestedDepartment=url.searchParams.get("departmentId")||(session.role==="department_manager"?session.department_id:null);
     if(requestedDepartment&&!await allowedDepartment(requestedDepartment))return fail("دسترسی به پلان این بخش مجاز نیست.",403);
     const plans=await db.prepare("SELECT p.id,p.department_id,p.resource_type,p.resource_name,p.specialty,p.location,p.weekday,p.start_time,p.end_time,p.capacity,p.effective_from,p.effective_to,p.active,p.source,p.created_at,p.updated_at,(SELECT e.event_type FROM org_operational_events e WHERE e.organization_id=p.organization_id AND e.plan_id=p.id AND e.event_at>? AND e.expires_at>? ORDER BY e.event_at DESC LIMIT 1) AS current_event,(SELECT e.event_at FROM org_operational_events e WHERE e.organization_id=p.organization_id AND e.plan_id=p.id AND e.event_at>? AND (e.expires_at IS NULL OR e.expires_at>?) ORDER BY e.event_at DESC LIMIT 1) AS event_at FROM org_resource_plans p WHERE p.organization_id=? AND (? IS NULL OR p.department_id=?) ORDER BY p.department_id,p.weekday,p.start_time,p.resource_name LIMIT 500").bind(Date.now()-15*60*1000,Date.now(),Date.now()-15*60*1000,Date.now(),session.organization_id,requestedDepartment,requestedDepartment).all();
     await audit(db,session.organization_id,session.user_id,"resource_plans_read","resource_plan",null,session.department_id,{count:(plans.results||[]).length});
@@ -547,7 +547,7 @@ export async function handleOrganizationRequest(request,env){
     return json({ok:true});
    }
    if(eventPath&&method==="GET"){
-    const departmentId=url.searchParams.get("departmentId");
+    const departmentId=url.searchParams.get("departmentId")||(session.role==="department_manager"?session.department_id:null);
     if(departmentId&&!await allowedDepartment(departmentId))return fail("دسترسی به رویدادهای این بخش مجاز نیست.",403);
     const rows=await db.prepare("SELECT id,department_id,plan_id,resource_type,resource_name,event_type,event_at,expires_at,source,note FROM org_operational_events WHERE organization_id=? AND (? IS NULL OR department_id=?) ORDER BY event_at DESC LIMIT 200").bind(session.organization_id,departmentId,departmentId).all();
     await audit(db,session.organization_id,session.user_id,"operational_events_read","operational_event",null,session.department_id,{count:(rows.results||[]).length});
