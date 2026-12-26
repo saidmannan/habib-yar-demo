@@ -626,11 +626,11 @@
           const row=document.createElement("div");row.style.cssText="border:1px solid #e7eeea;border-radius:8px;padding:8px;display:grid;gap:5px";
           const title=document.createElement("strong");title.textContent=(task.patientName||task.patientNumber)+" · "+task.encounterNumber;title.style.fontSize="11px";
           const desc=document.createElement("p");desc.textContent=task.description;desc.style.cssText="font-size:11px;margin:0";
-          const meta=document.createElement("small");meta.textContent=task.type+" · "+task.priority+" · "+task.status;meta.style.color="#71877f";
+          const taskStatusLabels={pending:"در انتظار پذیرش",accepted:"پذیرفته‌شده",in_progress:"در حال اجرا",awaiting_approval:"در انتظار تأیید",completed:"تکمیل‌شده",rejected:"ردشده",cancelled:"لغوشده"};const meta=document.createElement("small");meta.textContent=task.type+" · "+task.priority+" · "+(taskStatusLabels[task.status]||task.status);meta.style.color="#71877f";
           row.append(title,desc,meta);
           if(!["completed","rejected","cancelled"].includes(task.status)){
             const actions=document.createElement("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
-            for(const [state,label] of [["accepted","پذیرش"],["in_progress","شروع کار"],["completed","تکمیل"]]){
+            const nextActions=task.status==="pending"?[["accepted","پذیرش"],["rejected","رد درخواست"]]:task.status==="accepted"?[["in_progress","شروع کار"],["rejected","رد درخواست"]]:task.status==="awaiting_approval"?[["completed","تأیید و تکمیل"],["rejected","رد درخواست"]]:[["completed","تکمیل"],["rejected","رد درخواست"]];for(const [state,label] of nextActions){
               const button=makeButton(label);button.addEventListener("click",async()=>{button.disabled=true;try{await api("/api/org/tasks/"+task.id+"/status",{method:"POST",body:JSON.stringify({status:state})});await loadTasks();}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});
               actions.append(button);
             }
