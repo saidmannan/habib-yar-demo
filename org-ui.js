@@ -417,17 +417,17 @@
       try{
         const scheduleData=await api("/api/org/doctors/schedule");
         const schedules=(scheduleData.schedules||[]).filter(item=>Number(item.active)===1);
-        const seenDoctors=new Set();
-        schedules.forEach(item=>{
-          if(seenDoctors.has(item.doctor_name))return;
-          seenDoctors.add(item.doctor_name);
-          const option=document.createElement("option");option.value=item.doctor_name;
-          const days=["یکشنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنجشنبه","جمعه","شنبه"];
-          const day=days[Number(item.weekday)]||"روز نامشخص";
-          option.textContent=item.doctor_name+(item.specialty?" · "+item.specialty:"")+" · "+day+" "+item.start_time+" تا "+item.end_time+(item.location?" · "+item.location:"");
+        const groupedSchedules=new Map();
+        schedules.forEach(item=>{if(!groupedSchedules.has(item.doctor_name))groupedSchedules.set(item.doctor_name,[]);groupedSchedules.get(item.doctor_name).push(item);});
+        const days=["یکشنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنجشنبه","جمعه","شنبه"];
+        for(const [doctorName,entries] of groupedSchedules){
+          const option=document.createElement("option");option.value=doctorName;
+          const specialties=[...new Set(entries.map(item=>item.specialty).filter(Boolean))];
+          const slots=entries.map(item=>(days[Number(item.weekday)]||"روز نامشخص")+" "+item.start_time+" تا "+item.end_time+(item.location?"، "+item.location:""));
+          option.textContent=doctorName+(specialties.length?" · "+specialties.join(" / "):"")+" · "+slots.join("؛ ");
           doctor.append(option);
-        });
-        if(!seenDoctors.size){doctor.disabled=true;status.textContent="برنامهٔ فعال داکتران ثبت نشده است؛ ابتدا مدیر داکتران باید برنامهٔ کاری را ثبت کند.";}
+        }
+        if(!groupedSchedules.size){doctor.disabled=true;status.textContent="برنامهٔ فعال داکتران ثبت نشده است؛ ابتدا مدیر داکتران باید برنامهٔ کاری را ثبت کند.";}
       }catch(error){doctor.disabled=true;status.textContent="بارگذاری برنامهٔ داکتران ناکام شد: "+error.message;}
       const date=document.createElement("input");date.type="datetime-local";date.required=true;date.style.cssText=doctor.style.cssText;
       date.min=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16);
@@ -457,7 +457,7 @@
   async function openDoctorSchedule(){
     const detail=$("module-detail");if(!detail)return;detail.replaceChildren();
     const title=document.createElement("strong");title.textContent="داکتران — برنامه حضور و ساعات ویزیت";
-    const intro=document.createElement("p");intro.textContent="برنامهٔ هفتگی داکتران را ثبت و مدیریت کنید. این بخش هنوز نوبت‌دهی مریضان و تأیید ملاقات را انجام نمی‌دهد.";
+    const intro=document.createElement("p");intro.textContent="برنامهٔ هفتگی داکتران را ثبت و مدیریت کنید؛ نوبت‌های مریضان را نیز از گزینهٔ مدیریت نوبت‌ها ثبت و پیگیری نمایید.";
     const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="font-size:11px;color:#8a5a16";
     const form=document.createElement("form");form.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:1px solid #dce8e4;border-radius:10px;padding:10px";
     const field=(placeholder,type="text")=>{const x=document.createElement("input");x.placeholder=placeholder;x.type=type;x.required=true;x.style.cssText="min-width:0;padding:9px;border:1px solid #dce8e4;border-radius:8px;font:inherit;font-size:11px";return x;};
