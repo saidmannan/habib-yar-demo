@@ -48,3 +48,10 @@ test("appointment creation rejects a doctor marked absent, ended or busy by a fr
   assert.match(organization, /\["absent","shift_ended","busy"\]\.includes\(liveDoctorState\.event_type\)/);
   assert.match(organization, /Date\.now\(\)-15\*60\*1000/);
 });
+
+test("doctor appointments prefer the central effective-dated resource plan when one exists", () => {
+  assert.match(organization, /const centralPlanExists=await db\.prepare\("SELECT id FROM org_resource_plans/);
+  assert.match(organization, /effective_from<=\? AND \(effective_to IS NULL OR effective_to>=\?\)/);
+  assert.match(organization, /:await db\.prepare\("SELECT id FROM doctor_schedules/);
+  assert.match(organization, /org_operational_events WHERE organization_id=\? AND department_id=\? AND resource_type='doctor'/);
+});
