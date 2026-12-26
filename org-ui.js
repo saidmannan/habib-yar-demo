@@ -987,7 +987,7 @@
     if(code==="finance"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مالی"))){await openFinanceWorkspace();addModuleBackButton();return;}
     if(code==="wards"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("بسترها"))){await openBedsWorkspace();addModuleBackButton();return;}
     if(code==="pharmacy"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("دواخانه"))){await openPharmacyWorkspace();addModuleBackButton();return;}
-    if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){await openDoctorSchedule();addModuleBackButton();return;}
+    if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){await openResourcePlanning();addModuleBackButton();return;}
     if(code==="hr"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("منابع بشری"))){await openHrWorkspace();addModuleBackButton();return;}
     if(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("مدیریت عمومی")){await openReportsWorkspace();addModuleBackButton();return;}
     const operationMap=[["information","معلومات"],["wards","بسترها"],["equipment","تجهیزات"],["general_services","خدمات عمومی"],["public_relations","روابط عمومی"]];
