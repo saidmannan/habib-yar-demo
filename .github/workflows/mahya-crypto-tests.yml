@@ -30,4 +30,4 @@ jobs:
       - name: Validate preview Worker configuration
         run: node --input-type=module -e 'import fs from "node:fs"; JSON.parse(fs.readFileSync("wrangler.mahya-preview.jsonc", "utf8"));'
       - name: Run security and encryption tests
-        run: node --test tests/mahya-crypto.test.mjs tests/mahya-access-control.test.mjs
+        run: node --test tests/mahya-crypto.test.mjs tests/mahya-access-control.test.mjs tests/mahya-operations-planning.test.mjs
