@@ -40,7 +40,7 @@ test("appointment creation validates the doctor's local weekday and working hour
   assert.match(organization, /timeZone:env\.ORG_TIME_ZONE\|\|"Asia\/Kabul"/);
   assert.match(organization, /weekday=\? AND start_time<=\? AND end_time>\?/);
   assert.match(organization, /INSERT INTO doctor_appointments[\s\S]*?WHERE NOT EXISTS \(SELECT 1 FROM doctor_appointments/);
-  assert.match(organization, /این داکتر در روز و ساعت انتخاب‌شده برنامه فعال ندارد/);
+  assert.match(organization, /این داکتر در پلان رسمی و تاریخ انتخاب‌شده برنامه فعال ندارد/);
   assert.match(organization, /این زمان برای داکتر قبلاً رزرو شده است/);
 });
 
