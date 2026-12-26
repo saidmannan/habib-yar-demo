@@ -900,8 +900,10 @@
     const planList=document.createElement("div"),eventList=document.createElement("div");planList.style.cssText=eventList.style.cssText="display:grid;gap:7px";
     const lists=block("۳. وضعیت ثبت‌شده");lists.append(refreshButton,status,planList,eventList);panel.append(planBox,eventBox,lists);detail.append(heading,intro,panel);
     const departments=await api("/api/org/departments");
+    planDept.add(new Option("انتخاب بخش",""));eventDept.add(new Option("انتخاب بخش",""));planDept.required=true;eventDept.required=true;
     const permitted=currentUser?.role==="department_manager"?departments.departments.filter(d=>d.id===currentUser.departmentId):departments.departments;
     for(const d of permitted){for(const sel of [planDept,eventDept]){const opt=document.createElement("option");opt.value=d.id;opt.textContent=d.name;sel.append(opt);}}
+    if(currentUser?.role==="department_manager"){planDept.value=currentUser.departmentId;eventDept.value=currentUser.departmentId;}
     const kabulEpoch=value=>{if(!value)return null;const [date,time]=value.split("T"),[year,month,day]=date.split("-").map(Number),[hour,minute]=time.split(":").map(Number);return Date.UTC(year,month-1,day,hour,minute)-270*60*1000;};
     const today=new Date(Date.now()+4.5*60*60*1000).toISOString().slice(0,10);effectiveFrom.value=today;expiry.value=new Date(Date.now()+60*60*1000+4.5*60*60*1000).toISOString().slice(0,16);
     const refresh=async()=>{
