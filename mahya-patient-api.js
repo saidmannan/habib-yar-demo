@@ -418,13 +418,20 @@ export async function handlePatientApi(request, env, session, helpers) {
     ).bind(taskId, session.organization_id, session.department_id).first();
     if (!task || ["cancelled", "rejected", "completed"].includes(task.status)) return fail("درخواست فعال پیدا نشد.", 404);
     if (task.assigned_to && task.assigned_to !== session.user_id) return fail("این درخواست به مدیر دیگری سپرده شده است.", 403);
-    const assignedTo = body.status === "accepted" || body.status === "in_progress" || body.status === "completed"
+    const allowedTransitions = {
+      pending: ["accepted", "rejected"],
+      accepted: ["in_progress", "rejected"],
+      in_progress: ["completed", "rejected"],
+      awaiting_approval: ["completed", "rejected"]
+    };
+    if (!allowedTransitions[task.status]?.includes(body.status)) return fail("این تغییر وضعیت با مرحلهٔ فعلی درخواست سازگار نیست.", 409);
+    const assignedTo = ["accepted", "in_progress", "completed"].includes(body.status)
       ? session.user_id : task.assigned_to;
     const updatedAt = now();
     const changed = await db.batch([
-      db.prepare("UPDATE workflow_tasks SET status=?,assigned_to=?,updated_at=?,completed_at=? WHERE id=? AND organization_id=? AND target_department_id=?")
+      db.prepare("UPDATE workflow_tasks SET status=?,assigned_to=?,updated_at=?,completed_at=? WHERE id=? AND organization_id=? AND target_department_id=? AND status=?")
         .bind(body.status, assignedTo, updatedAt, body.status === "completed" ? updatedAt : null,
-          taskId, session.organization_id, session.department_id),
+          taskId, session.organization_id, session.department_id, task.status),
       db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?,'workflow_task',?,?,?,? WHERE EXISTS (SELECT 1 FROM workflow_tasks WHERE id=? AND organization_id=? AND target_department_id=? AND updated_at=? AND status=?)")
         .bind(session.organization_id, session.user_id, "workflow_task_status_changed", taskId, session.department_id, JSON.stringify({ status: body.status }), updatedAt, taskId, session.organization_id, session.department_id, updatedAt, body.status)
     ]);
