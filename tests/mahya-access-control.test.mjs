@@ -590,3 +590,14 @@ test("private chat conversation creation writes to the encrypted summary column"
   assert.ok(organizationSource.includes("title,memory_summary_ciphertext,summary_message_count"));
   assert.ok(!organizationSource.includes("title,memory_summary,summary_message_count"));
 });
+
+test("workflow task transitions are forward-only and compare-and-set against the current status", () => {
+  assert.ok(patientApi.includes('pending: ["accepted", "rejected"]'));
+  assert.ok(patientApi.includes('accepted: ["in_progress", "rejected"]'));
+  assert.ok(patientApi.includes('in_progress: ["completed", "rejected"]'));
+  assert.ok(patientApi.includes('AND status=?'));
+});
+test("task queue UI presents only the next valid workflow actions", () => {
+  assert.ok(orgUi.includes('task.status==="pending"?[["accepted","پذیرش"],["rejected","رد درخواست"]]'));
+  assert.ok(orgUi.includes('taskStatusLabels[task.status]'));
+});
