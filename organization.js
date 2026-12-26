@@ -715,13 +715,13 @@ export async function handleOrganizationRequest(request,env){
    const bedMatch=path.match(/^\/api\/org\/wards\/beds\/([a-f0-9]{32})$/i);
    if(bedMatch&&method==="PATCH"){
     const b=await bodyJson(request);
-    if(!["vacant","occupied","maintenance"].includes(b.status))return fail("وضعیت بستر معتبر نیست.");
+    if(!["vacant","maintenance"].includes(b.status))return fail("وضعیت اشغال فقط با ثبت بستری مریض تعیین می‌شود.");
     const changedAt=Date.now();
     const result=await db.batch([
-     db.prepare("UPDATE ward_beds SET status=?,updated_at=? WHERE id=? AND organization_id=?").bind(b.status,changedAt,bedMatch[1],session.organization_id),
-     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'ward_bed',?,?,?,? WHERE EXISTS (SELECT 1 FROM ward_beds WHERE id=? AND organization_id=? AND updated_at=? AND status=?)").bind(session.organization_id,session.user_id,"ward_bed_status_changed",bedMatch[1],wardsId,JSON.stringify({status:b.status}),changedAt,bedMatch[1],session.organization_id,changedAt,b.status)
+     db.prepare("UPDATE ward_beds SET status=?,updated_at=? WHERE id=? AND organization_id=? AND NOT EXISTS (SELECT 1 FROM ward_admissions a WHERE a.bed_id=ward_beds.id AND a.organization_id=ward_beds.organization_id AND a.admission_status='admitted')").bind(b.status,changedAt,bedMatch[1],session.organization_id),
+     db.prepare("INSERT INTO audit_logs (organization_id,actor_user_id,action,target_type,target_id,department_id,details_json,created_at) SELECT ?,?,?, 'ward_bed',?,?,?,? WHERE EXISTS (SELECT 1 FROM ward_beds WHERE id=? AND organization_id=? AND updated_at=? AND status=?) AND NOT EXISTS (SELECT 1 FROM ward_admissions a WHERE a.bed_id=? AND a.organization_id=? AND a.admission_status='admitted')").bind(session.organization_id,session.user_id,"ward_bed_status_changed",bedMatch[1],wardsId,JSON.stringify({status:b.status}),changedAt,bedMatch[1],session.organization_id,changedAt,b.status,bedMatch[1],session.organization_id)
     ]);
-    if(!result[0]?.meta?.changes)return fail("بستر پیدا نشد.",404);
+    if(!result[0]?.meta?.changes)return fail("بستر پیدا نشد، یا مریضی در آن بستری است؛ برای آزادسازی از گزینهٔ ترخیص استفاده کنید.",409);
     return json({ok:true});
    }
    return fail("مسیر بسترها پیدا نشد.",404);
