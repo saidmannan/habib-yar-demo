@@ -601,3 +601,9 @@ test("task queue UI presents only the next valid workflow actions", () => {
   assert.ok(orgUi.includes('task.status==="pending"?[["accepted","پذیرش"],["rejected","رد درخواست"]]'));
   assert.ok(orgUi.includes('taskStatusLabels[task.status]'));
 });
+
+test("doctor schedule screen describes and aggregates all appointment slots", () => {
+  assert.ok(orgUi.includes("نوبت‌های مریضان را نیز از گزینهٔ مدیریت نوبت‌ها ثبت و پیگیری نمایید"));
+  assert.ok(orgUi.includes("groupedSchedules.get(item.doctor_name).push(item)"));
+  assert.ok(!orgUi.includes("این بخش هنوز نوبت‌دهی مریضان و تأیید ملاقات را انجام نمی‌دهد"));
+});
