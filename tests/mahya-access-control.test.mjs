@@ -660,12 +660,12 @@ test("planning workspace defines and invokes its own plan-choice filter", () => 
   const start = orgUi.indexOf("async function openResourcePlanning()");
   const end = orgUi.indexOf("function enterModuleView()", start);
   const planning = orgUi.slice(start, end);
-  assert.ok(planning.includes("const filterPlanChoice=()=>"));
-  assert.ok(planning.includes("filterPlanChoice();"));
-  assert.ok(planning.includes('eventDept.addEventListener("change",filterPlanChoice)'));
-  assert.ok(!planning.includes("filterPlanChoices"));
+  assert.ok(planning.includes("const filterPlanChoices=()=>"));
+  assert.ok(planning.includes("filterPlanChoices();"));
+  assert.ok(planning.includes('eventDept.addEventListener("change",filterPlanChoices)'));
+  assert.ok(!planning.includes("filterPlanChoicess"));
   const hrStart = orgUi.indexOf("async function openHrWorkspace()");
   const hrEnd = orgUi.indexOf("async function openBedsWorkspace()", hrStart);
   const hr = orgUi.slice(hrStart, hrEnd);
-  assert.ok(!hr.includes("filterPlanChoice"));
+  assert.ok(!hr.includes("filterPlanChoices"));
 });
