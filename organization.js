@@ -810,7 +810,7 @@ export async function handleOrganizationRequest(request,env){
    if(path==="/api/org/pharmacy/summary"&&method==="GET"){
     const rowsResult=await db.prepare("SELECT id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,updated_at FROM pharmacy_items WHERE organization_id=? AND department_id=? AND active=1 ORDER BY name,expiry_date").bind(session.organization_id,pharmacyId).all();
     const rows=rowsResult.results||[],today=new Date().toISOString().slice(0,10),limit=new Date(Date.now()+30*86400000).toISOString().slice(0,10);
-    const moves=await db.prepare("SELECT movement_type,COALESCE(SUM(quantity),0) AS units FROM pharmacy_movements WHERE organization_id=? AND created_at>=? GROUP BY movement_type").bind(session.organization_id,Date.now()-30*86400000).all();
+    const moves=await db.prepare("SELECT pm.movement_type,COALESCE(SUM(pm.quantity),0) AS units FROM pharmacy_movements pm JOIN pharmacy_items pi ON pi.id=pm.item_id AND pi.organization_id=pm.organization_id WHERE pm.organization_id=? AND pi.department_id=? AND pm.created_at>=? GROUP BY pm.movement_type").bind(session.organization_id,pharmacyId,Date.now()-30*86400000).all();
     const out=(moves.results||[]).find(x=>x.movement_type==="out");
     await audit(db,session.organization_id,session.user_id,"pharmacy_summary_read","pharmacy_item",null,session.department_id,{count:rows.length});
     return json({itemCount:rows.length,totalUnits:rows.reduce((n,x)=>n+Number(x.quantity||0),0),lowStockCount:rows.filter(x=>Number(x.quantity||0)<=Number(x.min_quantity||0)).length,expiredCount:rows.filter(x=>x.expiry_date&&x.expiry_date<today).length,expiringSoonCount:rows.filter(x=>x.expiry_date&&x.expiry_date>=today&&x.expiry_date<=limit).length,outgoingUnits:Number(out?.units||0),updatedAt:Date.now(),items:rows});
@@ -820,6 +820,7 @@ export async function handleOrganizationRequest(request,env){
     await audit(db,session.organization_id,session.user_id,"pharmacy_inventory_read","pharmacy_item",null,session.department_id,{count:(rows.results||[]).length});
     return json({items:rows.results||[]});
    }
+   if(method!=="GET"&&!(session.role==="department_manager"&&session.department_id===pharmacyId))return fail("فقط مدیر بخش دواخانه اجازه تغییر موجودی و ثبت گردش دوا را دارد.",403);
    if(path==="/api/org/pharmacy/items"&&method==="POST"){
     const b=await bodyJson(request),quantity=Number(b.quantity??0),minimum=Number(b.minQuantity??0);
     if(!validText(b.name,2,140)||!validText(b.unit,1,30)||!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<0||minimum<0||quantity>10000000||minimum>10000000)return fail("نام دوا، واحد و مقدار موجودی را درست وارد کنید.");
