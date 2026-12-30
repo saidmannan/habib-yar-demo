@@ -258,7 +258,7 @@ export async function handleOrganizationRequest(request,env){
       count("SELECT COUNT(*) AS total FROM departments WHERE organization_id=? AND active=1",session.organization_id),
       count("SELECT COUNT(*) AS total FROM users WHERE organization_id=? AND role='general_manager' AND active=1",session.organization_id),
       count("SELECT COUNT(*) AS total FROM users WHERE organization_id=? AND role='department_manager' AND active=1",session.organization_id),
-      count("SELECT COUNT(*) AS total FROM patients WHERE organization_id=?",session.organization_id),
+      count("SELECT COUNT(*) AS total FROM patients WHERE organization_id=? AND status='active'",session.organization_id),
       count("SELECT COUNT(DISTINCT patient_id) AS total FROM patient_encounters WHERE organization_id=? AND opened_at>=? AND opened_at<?",session.organization_id,dayStart,dayEnd),
       count("SELECT COUNT(*) AS total FROM patients WHERE organization_id=? AND created_at>=? AND created_at<?",session.organization_id,dayStart,dayEnd)
      ]);
