@@ -470,6 +470,27 @@ test("public chat remains nested inside its public-view and chat-card containers
   assert.ok(html.slice(publicStart, publicEnd).includes('id="messages"'));
 });
 
+test("owner AI chat receives authenticated identity and aggregated, Kabul-day management counts", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  const start = organization.indexOf('if(path==="/api/org/chat/send"&&method==="POST")');
+  const end = organization.indexOf("const patientResponse =", start);
+  const chat = organization.slice(start, end);
+  assert.ok(chat.includes('userName:session.display_name||session.username'));
+  assert.ok(chat.includes('roleLabel:roleLabels[session.role]'));
+  assert.ok(chat.includes('if(session.role==="owner"||session.role==="general_manager")'));
+  assert.ok(chat.includes('FROM departments WHERE organization_id=? AND active=1'));
+  assert.ok(chat.includes("role='general_manager' AND active=1"));
+  assert.ok(chat.includes("role='department_manager' AND active=1"));
+  assert.ok(chat.includes("COUNT(DISTINCT patient_id) AS total FROM patient_encounters"));
+  assert.ok(chat.includes("opened_at>=? AND opened_at<?"));
+  assert.ok(chat.includes("timeZone:\"Asia/Kabul\""));
+  assert.ok(chat.includes("uniquePatientsVisitedToday"));
+  assert.ok(chat.includes("newPatientRegistrationsToday"));
+  assert.ok(chat.includes("CONTEXT (trusted session data):"));
+  assert.ok(chat.includes("فقط آمار تجمیعی"));
+  assert.ok(!chat.includes("SELECT p.identity_ciphertext"));
+});
+
 test("organization AI conversations are private to the authenticated account and tenant", () => {
   const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
   const start = organization.indexOf("// Private durable AI conversations");
