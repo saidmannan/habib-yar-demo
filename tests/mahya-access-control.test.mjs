@@ -485,6 +485,7 @@ test("owner AI chat receives authenticated identity and aggregated, Kabul-day ma
   assert.ok(chat.includes("opened_at>=? AND opened_at<?"));
   assert.ok(chat.includes("timeZone:\"Asia/Kabul\""));
   assert.ok(chat.includes("uniquePatientsVisitedToday"));
+  assert.ok(chat.includes("status='active'"));
   assert.ok(chat.includes("newPatientRegistrationsToday"));
   assert.ok(chat.includes("CONTEXT (trusted session data):"));
   assert.ok(chat.includes("فقط آمار تجمیعی"));
