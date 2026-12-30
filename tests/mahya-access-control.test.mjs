@@ -628,3 +628,23 @@ test("manual bed status changes cannot fake occupancy or release an active admis
   assert.ok(organizationSource.includes("NOT EXISTS (SELECT 1 FROM ward_admissions a WHERE a.bed_id=ward_beds.id"));
   assert.ok(!orgUi.includes('occupied:"اشغال"'));
 });
+
+
+test("all department workspaces enforce assigned-manager scope and organization-wide read-only access", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  assert.match(organization, /const departmentRouteMatch=path\.match\(\/\^\\\/api\\\/org\\\/\(hr\|finance\|wards\|pharmacy\|inventory\|doctors\\\/schedule\)/);
+  assert.match(organization, /session\.role==="department_manager"&&session\.department_id!==ownDepartment/);
+  assert.match(organization, /if\(canManage&&method!=="GET"\)return fail\("مالک و مدیر عمومی در محیط بخش‌ها فقط دسترسی مشاهده دارند\.",403\)/);
+  assert.match(organization, /allowedAppointmentDepartments=\[session\.organization_id\+":reception",session\.organization_id\+":doctors"\]/);
+  assert.match(organization, /if\(path\.startsWith\("\/api\/org\/planning\/"\)&&canManage&&method!=="GET"\)/);
+  for (const code of ["information","wards","equipment","general_services","public_relations"]) {
+    assert.ok(organization.includes('"' + code + '"'), "Missing operational workspace: " + code);
+  }
+});
+
+test("every department manager is confined to one assigned department, with only reception and doctors sharing appointment access", () => {
+  const organization = readFileSync(new URL("../organization.js", import.meta.url), "utf8");
+  assert.match(organization, /const ownDepartment=session\.organization_id\+":\+routeDepartmentCode/);
+  assert.match(organization, /allowedAppointmentDepartments\.includes\(session\.department_id\)/);
+  assert.match(organization, /routeDepartmentCode="appointments"/);
+});
