@@ -807,6 +807,14 @@ export async function handleOrganizationRequest(request,env){
    await db.prepare("CREATE TABLE IF NOT EXISTS pharmacy_items (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,department_id TEXT NOT NULL,name TEXT NOT NULL,form TEXT,unit TEXT NOT NULL,batch_number TEXT,expiry_date TEXT,quantity REAL NOT NULL DEFAULT 0,min_quantity REAL NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1,created_by TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)").run();
    await db.prepare("CREATE INDEX IF NOT EXISTS pharmacy_items_org_expiry ON pharmacy_items(organization_id,department_id,expiry_date)").run();
    await db.prepare("CREATE TABLE IF NOT EXISTS pharmacy_movements (id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,item_id TEXT NOT NULL,movement_type TEXT NOT NULL CHECK(movement_type IN ('opening','in','out','adjustment')),quantity REAL NOT NULL,note TEXT,actor_user_id TEXT,created_at INTEGER NOT NULL)").run();
+   if(path==="/api/org/pharmacy/summary"&&method==="GET"){
+    const rowsResult=await db.prepare("SELECT id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,updated_at FROM pharmacy_items WHERE organization_id=? AND department_id=? AND active=1 ORDER BY name,expiry_date").bind(session.organization_id,pharmacyId).all();
+    const rows=rowsResult.results||[],today=new Date().toISOString().slice(0,10),limit=new Date(Date.now()+30*86400000).toISOString().slice(0,10);
+    const moves=await db.prepare("SELECT movement_type,COALESCE(SUM(quantity),0) AS units FROM pharmacy_movements WHERE organization_id=? AND created_at>=? GROUP BY movement_type").bind(session.organization_id,Date.now()-30*86400000).all();
+    const out=(moves.results||[]).find(x=>x.movement_type==="out");
+    await audit(db,session.organization_id,session.user_id,"pharmacy_summary_read","pharmacy_item",null,session.department_id,{count:rows.length});
+    return json({itemCount:rows.length,totalUnits:rows.reduce((n,x)=>n+Number(x.quantity||0),0),lowStockCount:rows.filter(x=>Number(x.quantity||0)<=Number(x.min_quantity||0)).length,expiredCount:rows.filter(x=>x.expiry_date&&x.expiry_date<today).length,expiringSoonCount:rows.filter(x=>x.expiry_date&&x.expiry_date>=today&&x.expiry_date<=limit).length,outgoingUnits:Number(out?.units||0),updatedAt:Date.now(),items:rows});
+   }
    if(path==="/api/org/pharmacy/items"&&method==="GET"){
     const rows=await db.prepare("SELECT id,name,form,unit,batch_number,expiry_date,quantity,min_quantity,active,updated_at FROM pharmacy_items WHERE organization_id=? AND department_id=? ORDER BY name,expiry_date").bind(session.organization_id,pharmacyId).all();
     await audit(db,session.organization_id,session.user_id,"pharmacy_inventory_read","pharmacy_item",null,session.department_id,{count:(rows.results||[]).length});
