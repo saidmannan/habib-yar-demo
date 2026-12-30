@@ -231,7 +231,44 @@ export async function handleOrganizationRequest(request,env){
     try{const stored=await decryptPatientPayload(conversation.memory_summary_ciphertext,env,{organizationId:session.organization_id,recordId:conversationId,purpose:"org_ai_chat_memory_summary"});memorySummary=String(stored.summary||"");}
     catch(_){return fail("خواندن خلاصه حافظه گفتگو به دلیل مشکل رمزگذاری ممکن نشد.",503);}
    }
-   const systemText="تو دستیار هوشمند داخلی محیا برای شفاخانه بین‌المللی حبیب‌یار هستی. زبان پیام تازه را تشخیص بده و فقط به همان زبان پاسخ بده. برای معلوماتی که از داده‌های واقعی سیستم در دسترس نیست حدس نزن. موجودی بستر، نوبت، قیمت، حساب مالی، کارمند یا اطلاعات مریض را جعل نکن. این چت جایگزین تشخیص یا دستور درمانی نیست. از کاربر بخواه معلومات هویتی یا جزئیات محرمانه مریضان را وارد نکند. خلاصه حافظه همین گفتگوی شخصی: "+memorySummary.slice(0,4000);
+   const roleLabels={owner:"مالک شفاخانه",general_manager:"مدیر عمومی",department_manager:"مدیر بخش"};
+   let departmentName=null;
+   if(session.role==="department_manager"&&session.department_id){
+    const department=await db.prepare("SELECT name FROM departments WHERE id=? AND organization_id=? AND active=1").bind(session.department_id,session.organization_id).first();
+    departmentName=department?.name||null;
+   }
+   const identityContext={
+    organization:session.organization_name,
+    userName:session.display_name||session.username,
+    username:session.username,
+    role:session.role,
+    roleLabel:roleLabels[session.role]||"کاربر سازمانی",
+    department:departmentName
+   };
+   let managementContext={access:"restricted",note:"این نقش به گزارش سراسری سازمان دسترسی ندارد."};
+   if(session.role==="owner"||session.role==="general_manager"){
+    try{
+     const localParts=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kabul",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(rateNow));
+     const part=type=>localParts.find(x=>x.type===type)?.value||"0";
+     const localYear=Number(part("year")),localMonth=Number(part("month")),localDay=Number(part("day"));
+     const dayStart=Date.UTC(localYear,localMonth-1,localDay)-270*60*1000;
+     const dayEnd=dayStart+86400000;
+     const count=async(sql,...values)=>{const row=await db.prepare(sql).bind(...values).first();return Number(row?.total||0);};
+     const [departments,generalManagers,departmentManagers,totalPatients,patientsVisitedToday,newPatientsToday]=await Promise.all([
+      count("SELECT COUNT(*) AS total FROM departments WHERE organization_id=? AND active=1",session.organization_id),
+      count("SELECT COUNT(*) AS total FROM users WHERE organization_id=? AND role='general_manager' AND active=1",session.organization_id),
+      count("SELECT COUNT(*) AS total FROM users WHERE organization_id=? AND role='department_manager' AND active=1",session.organization_id),
+      count("SELECT COUNT(*) AS total FROM patients WHERE organization_id=?",session.organization_id),
+      count("SELECT COUNT(DISTINCT patient_id) AS total FROM patient_encounters WHERE organization_id=? AND opened_at>=? AND opened_at<?",session.organization_id,dayStart,dayEnd),
+      count("SELECT COUNT(*) AS total FROM patients WHERE organization_id=? AND created_at>=? AND created_at<?",session.organization_id,dayStart,dayEnd)
+     ]);
+     managementContext={access:"organization_summary_only",date: new Intl.DateTimeFormat("fa-AF-u-ca-gregory",{timeZone:"Asia/Kabul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(rateNow)),timeZone:"Asia/Kabul",activeDepartments:departments,activeGeneralManagers:generalManagers,activeDepartmentManagers:departmentManagers,totalActivePatients:totalPatients,uniquePatientsVisitedToday:patientsVisitedToday,newPatientRegistrationsToday:newPatientsToday,privacy:"فقط آمار تجمیعی؛ بدون نام، شماره، پرونده، تشخیص یا نسخه مریضان."};
+    }catch(_){
+     managementContext={access:"organization_summary_only",dataStatus:"unavailable",note:"خواندن بخشی از آمار مدیریتی از پایگاه داده ممکن نشد؛ هیچ عددی را حدس نزن و صریحاً بگو داده در دسترس نیست."};
+    }
+   }
+   const trustedContext=JSON.stringify({identity:identityContext,management:managementContext});
+   const systemText="تو دستیار هوشمند داخلی محیا برای شفاخانه بین‌المللی حبیب‌یار هستی. این گفتگو فقط از مسیر احراز هویت‌شده سازمانی اجرا می‌شود. اطلاعات زمینه‌ای معتبر و مخصوص همین نشست در بخش CONTEXT آمده است. اگر پرسیدند «من کی هستم؟»، نام نمایشی و نقش ثبت‌شده همان نشست را از identity بگو؛ اگر نام نمایشی موجود نبود، username را بگو. هرگز ادعا نکن هویت کاربر را نمی‌دانی وقتی در CONTEXT ثبت شده است. اگر مالک یا مدیر عمومی درباره تعداد مدیریت‌ها پرسید، تعداد بخش‌های فعال، مدیران عمومی فعال و مدیران بخش فعال را جداگانه از management گزارش کن. اگر درباره تعداد مریضان امروز پرسید، uniquePatientsVisitedToday را به‌عنوان تعداد مریضان یکتایی که امروز در پذیرش برایشان مراجعه/encounter ثبت شده گزارش کن؛ newPatientRegistrationsToday را جداگانه فقط در صورت نیاز توضیح بده. totalActivePatients تعداد کل پرونده‌های ثبت‌شده است، نه تعداد مریضان امروز. تاریخ و روز بر اساس ساعت افغانستان است. فقط از اعداد موجود در CONTEXT استفاده کن؛ هرگز حدس نزن یا اعداد نمونه بساز. اگر dataStatus برابر unavailable است یا مقدار لازم وجود ندارد، روشن بگو که آمار از دیتابیس خوانده نشد. نقش‌های غیر مالک و غیر مدیر عمومی حق دیدن آمار سراسری را ندارند؛ اطلاعات مدیریتی را برای آنان افشا نکن. این چت به اطلاعات شخصی یا بالینی مریضان دسترسی ندارد و نباید درباره نام، شماره تماس، تشخیص، نسخه یا پرونده هیچ مریضی پاسخ دهد. اطلاعات را فقط در محدوده نقش مجاز کاربر بیان کن. زبان پیام تازه را تشخیص بده و فقط به همان زبان پاسخ بده. این چت جایگزین تشخیص یا دستور درمانی نیست. خلاصه حافظه همین گفتگوی شخصی: "+memorySummary.slice(0,4000)+"\\nCONTEXT (trusted session data): "+trustedContext;
    const messages=[{role:"system",content:systemText},...history,{role:"user",content:message}];
    let result=null;
    for(const model of ["@cf/meta/llama-3.3-70b-instruct-fp8-fast","@cf/meta/llama-3.1-8b-instruct-fast"]){try{result=await env.AI.run(model,{messages,max_tokens:700,temperature:0.25});break;}catch(_){}}
