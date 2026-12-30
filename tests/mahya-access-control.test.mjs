@@ -648,3 +648,9 @@ test("department managers cannot cross into another department through shared en
   assert.ok(organization.includes('allowedAppointmentDepartments.includes(session.department_id)'));
   assert.ok(organization.includes('routeDepartmentCode="appointments"'));
 });
+
+
+test("doctor department managers open the dedicated doctor schedule workspace", () => {
+  assert.ok(orgUi.includes('if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){await openDoctorSchedule();'));
+  assert.ok(orgUi.includes("async function openDoctorSchedule()"));
+});
