@@ -654,3 +654,18 @@ test("doctor department managers open the dedicated doctor schedule workspace", 
   assert.ok(orgUi.includes('if(code==="doctors"||(currentUser?.role!=="department_manager"&&(card.dataset.module||"").includes("داکتران"))){await openDoctorSchedule();'));
   assert.ok(orgUi.includes("async function openDoctorSchedule()"));
 });
+
+
+test("planning workspace defines and invokes its own plan-choice filter", () => {
+  const start = orgUi.indexOf("async function openResourcePlanning()");
+  const end = orgUi.indexOf("function enterModuleView()", start);
+  const planning = orgUi.slice(start, end);
+  assert.ok(planning.includes("const filterPlanChoice=()=>"));
+  assert.ok(planning.includes("filterPlanChoice();"));
+  assert.ok(planning.includes('eventDept.addEventListener("change",filterPlanChoice)'));
+  assert.ok(!planning.includes("filterPlanChoices"));
+  const hrStart = orgUi.indexOf("async function openHrWorkspace()");
+  const hrEnd = orgUi.indexOf("async function openBedsWorkspace()", hrStart);
+  const hr = orgUi.slice(hrStart, hrEnd);
+  assert.ok(!hr.includes("filterPlanChoice"));
+});
