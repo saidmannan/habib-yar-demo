@@ -45,3 +45,17 @@ jobs:
           response="$(curl --retry 5 --retry-delay 3 --retry-all-errors --fail --silent --show-error https://mahya-preview.s-mannan-q.workers.dev/api/health)"
           printf '%s\n' "$response"
           printf '%s' "$response" | jq -e '.ok == true and .demo == true and .clinic == "شفاخانه بین‌المللی حبیب یار" and .organizationDatabaseConfigured == true and .organizationDatabaseReady == true and .patientDataEncryptionConfigured == true' >/dev/null
+
+      - name: Smoke-test preview home page and browser assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          page="$(curl --retry 5 --retry-delay 3 --retry-all-errors --fail --silent --show-error https://mahya-preview.s-mannan-q.workers.dev/)"
+          printf '%s' "$page" | grep -q 'دستیار هوش مصنوعی شفاخانه'
+          printf '%s' "$page" | grep -q '/app.js'
+          printf '%s' "$page" | grep -q '/org-ui.js'
+          for asset in /styles.css /app.js /org-ui.js; do
+            code="$(curl --retry 3 --retry-delay 2 --retry-all-errors --silent --output /dev/null --write-out '%{http_code}' "https://mahya-preview.s-mannan-q.workers.dev$asset")"
+            test "$code" = "200"
+          done
+          echo "Preview home page and all browser assets returned HTTP 200."
