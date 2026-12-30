@@ -50,7 +50,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          page="$(curl --retry 5 --retry-delay 3 --retry-all-errors --fail --silent --show-error https://mahya-preview.s-mannan-q.workers.dev/)"
+          page_file="$(mktemp)"
+          page_status="$(curl --retry 5 --retry-delay 3 --retry-all-errors --silent --show-error --output "$page_file" --write-out '%{http_code}' https://mahya-preview.s-mannan-q.workers.dev/)"
+          page="$(cat "$page_file")"
+          rm -f "$page_file"
+          printf 'Home page HTTP status: %s\\n%s\\n' "$page_status" "$page"
+          test "$page_status" = "200"
           printf '%s' "$page" | grep -q 'دستیار هوش مصنوعی شفاخانه'
           printf '%s' "$page" | grep -q '/app.js'
           printf '%s' "$page" | grep -q '/org-ui.js'
