@@ -266,6 +266,27 @@ export async function handleOrganizationRequest(request,env){
   const patientResponse = await handlePatientApi(request, env, session, { db, json, fail, bodyJson, validText, randomHex, audit });
   if(patientResponse)return patientResponse;
   const canManage=session.role==="owner"||session.role==="general_manager";
+  // One server-side policy for every department workspace: department managers
+  // are confined to their assigned department; organization-wide managers are read-only.
+  const departmentRouteMatch=path.match(/^\/api\/org\/(hr|finance|wards|pharmacy|inventory|doctors\/schedule)(?:\/|$)/);
+  let routeDepartmentCode=departmentRouteMatch?({
+   hr:"hr",finance:"finance",wards:"wards",pharmacy:"pharmacy",
+   inventory:"logistics","doctors/schedule":"doctors"
+  })[departmentRouteMatch[1]]:null;
+  const operationRouteMatch=path.match(/^\/api\/org\/operations\/([a-z_]+)(?:\/|$)/);
+  if(operationRouteMatch&&["information","wards","equipment","general_services","public_relations"].includes(operationRouteMatch[1]))routeDepartmentCode=operationRouteMatch[1];
+  if(path.startsWith("/api/org/appointments"))routeDepartmentCode="appointments";
+  if(routeDepartmentCode==="appointments"){
+   const allowedAppointmentDepartments=[session.organization_id+":reception",session.organization_id+":doctors"];
+   if(session.role==="department_manager"&&!allowedAppointmentDepartments.includes(session.department_id))return fail("دسترسی به نوبت‌دهی فقط برای مدیر پذیرش یا مدیر داکتران مجاز است.",403);
+   if(canManage&&method!=="GET")return fail("مالک و مدیر عمومی در بخش نوبت‌دهی فقط گزارش و معلومات را مشاهده می‌کنند.",403);
+  }else if(routeDepartmentCode){
+   const ownDepartment=session.organization_id+":"+routeDepartmentCode;
+   if(session.role==="department_manager"&&session.department_id!==ownDepartment)return fail("دسترسی شما فقط به بخش تعیین‌شده خودتان مجاز است.",403);
+   if(canManage&&method!=="GET")return fail("مالک و مدیر عمومی در محیط بخش‌ها فقط دسترسی مشاهده دارند.",403);
+   if(!canManage&&session.role!=="department_manager")return fail("دسترسی به این بخش مجاز نیست.",403);
+  }
+  if(path.startsWith("/api/org/planning/")&&canManage&&method!=="GET")return fail("مالک و مدیر عمومی پلان‌های عملیاتی را تغییر نمی‌دهند؛ این کار با مسئول همان بخش است.",403);
   if(path==="/api/org/departments"&&method==="GET"){
    const rows=await db.prepare("SELECT id,code,name FROM departments WHERE organization_id=? AND active=1 ORDER BY name").bind(session.organization_id).all();
    return json({departments:rows.results||[]});
