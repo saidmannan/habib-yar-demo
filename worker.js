@@ -436,8 +436,13 @@ export default {
       "/org-ui.js": ["text/javascript; charset=utf-8", ORG_UI_JS],
     };
     if (url.pathname === "/management-demo" || url.pathname === "/management-demo/") return Response.redirect(new URL("/", request.url), 302);
-    const page = PAGES[url.pathname];
-    if (page) return new Response(page[1], { headers: { "content-type": page[0], "cache-control": "no-cache" } });
-    return new Response(INDEX_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
+    try {
+      const page = PAGES[url.pathname];
+      if (page) return new Response(page[1], { headers: { "content-type": page[0], "cache-control": "no-cache" } });
+      return new Response(INDEX_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
+    } catch (error) {
+      console.error("MAHYA preview page response failed", error);
+      return json({ error: "صفحهٔ آزمایشی محیا موقتاً بارگذاری نشد.", diagnostic: String(error?.message || error).slice(0, 180) }, 500);
+    }
   }
 };
