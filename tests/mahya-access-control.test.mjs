@@ -171,6 +171,8 @@ test("financial, stock, and appointment mutations commit their audit records ato
   assert.match(pharmacy, /INSERT INTO pharmacy_movements[\s\S]*?db\.prepare\("INSERT INTO audit_logs[\s\S]*?WHERE EXISTS \(SELECT 1 FROM pharmacy_movements/);
   assert.ok(pharmacy.includes('"pharmacy_stock_"+b.type'));
   assert.doesNotMatch(pharmacy, /await audit\(db,session\.organization_id,session\.user_id,"pharmacy_stock_/);
+  assert.ok(pharmacy.includes('if(method!=="GET"&&!(session.role==="department_manager"&&session.department_id===pharmacyId))return fail("فقط مدیر بخش دواخانه اجازه تغییر موجودی و ثبت گردش دوا را دارد.",403);'));
+  assert.match(pharmacy, /JOIN pharmacy_items pi ON pi\.id=pm\.item_id AND pi\.organization_id=pm\.organization_id[\s\S]*?pi\.department_id=\?/);
 
   const inventoryStart = organization.indexOf('if(path==="/api/org/inventory/movements"&&method==="POST")');
   const inventoryEnd = organization.indexOf("return fail(\"مسیر درخواستی سازمانی پیدا نشد.\"", inventoryStart);
