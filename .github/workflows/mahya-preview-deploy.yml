@@ -56,7 +56,7 @@ jobs:
           rm -f "$page_file"
           printf 'Home page HTTP status: %s\\n%s\\n' "$page_status" "$page"
           test "$page_status" = "200"
-          printf '%s' "$page" | grep -q 'دستیار هوش مصنوعی شفاخانه'
+          printf '%s' "$page" | grep -q 'دستیار هوشمند | شفاخانه بین‌المللی حبیب یار'
           printf '%s' "$page" | grep -q '/org-ui.js'
           for asset in /styles.css /org-ui.js; do
             code="$(curl --retry 3 --retry-delay 2 --retry-all-errors --silent --output /dev/null --write-out '%{http_code}' "https://mahya-preview.s-mannan-q.workers.dev$asset")"
